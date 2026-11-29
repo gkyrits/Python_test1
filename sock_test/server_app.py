@@ -1,5 +1,7 @@
 
 import os
+import time as tm
+import threading as thrd
 import tkinter as tk
 from tkinter import Image, ttk
 from tkinter import filedialog
@@ -7,14 +9,17 @@ from tkinter import messagebox
 import PIL.Image as Image
 import PIL.ImageTk as ImageTk
 import socketwork
+import win_ipaddr as ipaddr
 
 
 class server_win:
     APP_TITLE = "Test Server"
     PORT = 8000
-    IP = '127.0.0.1'
+    ETH_IP = '192.168.1.1'
+    WIFI_IP = '192.168.1.2'
     OPT_FILE = "server.opt"
     KEY_TIME = 300
+    exit = False
 
     def __init__(self):
         self.path_files = []
@@ -33,9 +38,14 @@ class server_win:
         style.map("TNotebook.Tab", background=[("selected", "#b0f6fc")], foreground=[("selected", "black")])
         #top frame for server IP and port
         topfrm = tk.Frame(self.root, relief=tk.GROOVE, borderwidth=2)
-        tk.Label(topfrm, text="Server IP:").pack(side=tk.LEFT, padx=5, pady=5)
-        self.ip_addr = tk.Label(topfrm, text=self.IP, width=15, anchor=tk.W)
-        self.ip_addr.pack(side=tk.LEFT, padx=5, pady=5)
+        tk.Label(topfrm, text="Server IP").pack(side=tk.LEFT, padx=5, pady=5)
+        ipfrm = tk.Frame(topfrm)
+        ipfrm.pack(side=tk.LEFT, padx=5, pady=5)
+        self.eth_ipaddr = tk.Label(ipfrm, text="ETH: "+self.ETH_IP, width=15, anchor=tk.W)
+        self.eth_ipaddr.pack(side=tk.TOP, padx=5, pady=0)
+        self.wifi_ipaddr = tk.Label(ipfrm, text="WIFI: "+self.WIFI_IP, width=15, anchor=tk.W)
+        self.wifi_ipaddr.pack(side=tk.TOP, padx=5, pady=0)
+        ipfrm.pack(side=tk.LEFT, padx=5, pady=5)
         tk.Label(topfrm, text="Port:").pack(side=tk.LEFT, padx=5, pady=5)
         self.port_entry = tk.Entry(topfrm, textvariable=self.portStr, width=5)
         self.port_entry.pack(side=tk.LEFT, padx=5, pady=5)      
@@ -298,8 +308,26 @@ class server_win:
             self.sockw.stop()
             self.connect_btn.config(text="Start")
 
+
+
+    def ipaddr_thread(self, tmout):
+        while not self.exit:
+            # Implement the IP address update logic here
+            info = ipaddr.get_ipaddress()
+            print(info)
+            if 'eth0' in info:
+                ETH_IP = info['eth0']['ip']
+            else:
+                ETH_IP = "N/A"
+            if 'wlan0' in info:
+                WIFI_IP = info['wlan0']['ip']
+            else:
+                WIFI_IP = "N/A"
+            self.eth_ipaddr.config(text="ETH: "+ETH_IP)
+            self.wifi_ipaddr.config(text="WIFI: "+WIFI_IP)
+            tm.sleep(tmout)
         
-    def run(self):
+    def run(self):       
         self.root.mainloop()
 
 
@@ -307,6 +335,9 @@ class server_win:
 if __name__ == '__main__':
     #open Gui
     mainWin=server_win()
-    #...
+    ip_thrd=thrd.Thread(target=mainWin.ipaddr_thread, args=(10,), daemon=True) # sec update
+    ip_thrd.start()         
     mainWin.run()
+    mainWin.exit = True
+    ip_thrd.join()
     print("End")          
