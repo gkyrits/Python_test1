@@ -49,7 +49,7 @@ class server_win:
         tk.Label(topfrm, text="Port:").pack(side=tk.LEFT, padx=5, pady=5)
         self.port_entry = tk.Entry(topfrm, textvariable=self.portStr, width=5)
         self.port_entry.pack(side=tk.LEFT, padx=5, pady=5)      
-        topfrm.pack(side=tk.TOP, fill=tk.X, padx=5, pady=5)
+        topfrm.pack(side=tk.TOP, fill=tk.X, padx=5, pady=0)
         #middle frame for Notebook
         midfrm = tk.Frame(self.root, relief=tk.GROOVE, borderwidth=2)
         self.notebook = ttk.Notebook(midfrm)
@@ -61,7 +61,9 @@ class server_win:
         botfrm = tk.Frame(self.root, relief=tk.GROOVE, borderwidth=2)
         self.connect_btn = tk.Button(botfrm, text="Start", command=self.start_stop_server, height=1, width=10)
         self.connect_btn.pack(side=tk.RIGHT, padx=5, pady=5)
-        botfrm.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5)
+        #pack before midfrm: the packer shrinks the last-packed widget first,
+        #so this keeps botfrm's height fixed and only the notebook resizes
+        botfrm.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5, before=midfrm)
         #load options from file
         self.load_saved_path()
         self.sockw = socketwork.ServerSock()
@@ -90,17 +92,18 @@ class server_win:
             arrowKeyFrm.grid_columnconfigure(i, weight=1)
         arrowKeyFrm.pack(side=tk.TOP, expand=True, fill=tk.BOTH)
         optKeyFrm = tk.Frame(bodyfrm, relief=tk.SUNKEN, borderwidth=1, bg="#bbefb5")
-        self.optkey1 = tk.Label(optKeyFrm, text="Key 1", relief=tk.SOLID, borderwidth=1)
+        self.optkey1 = tk.Label(optKeyFrm, text="Key 1", relief=tk.SOLID, borderwidth=1, pady=4, padx=4)
         self.optkey1.pack(side=tk.LEFT, expand=True, padx=2, pady=4)
-        self.optkey2 = tk.Label(optKeyFrm, text="Key 2", relief=tk.SOLID, borderwidth=1)
+        self.optkey2 = tk.Label(optKeyFrm, text="Key 2", relief=tk.SOLID, borderwidth=1, pady=4, padx=4)
         self.optkey2.pack(side=tk.LEFT, expand=True, padx=2, pady=4)
-        self.optkey3 = tk.Label(optKeyFrm, text="Key 3", relief=tk.SOLID, borderwidth=1)
+        self.optkey3 = tk.Label(optKeyFrm, text="Key 3", relief=tk.SOLID, borderwidth=1, pady=4, padx=4)
         self.optkey3.pack(side=tk.LEFT, expand=True, padx=2, pady=4)
-        self.optkey4 = tk.Label(optKeyFrm, text="Key 4", relief=tk.SOLID, borderwidth=1)
+        self.optkey4 = tk.Label(optKeyFrm, text="Key 4", relief=tk.SOLID, borderwidth=1, pady=4, padx=4)
         self.optkey4.pack(side=tk.LEFT, expand=True, padx=2, pady=4)
-        self.optkey5 = tk.Label(optKeyFrm, text="Key 5", relief=tk.SOLID, borderwidth=1)
+        self.optkey5 = tk.Label(optKeyFrm, text="Key 5", relief=tk.SOLID, borderwidth=1, pady=4, padx=4)
         self.optkey5.pack(side=tk.LEFT, expand=True, padx=2, pady=4)
-        optKeyFrm.pack(side=tk.BOTTOM, fill=tk.X, pady=2)
+        #pack before arrowKeyFrm so only arrowKeyFrm changes height
+        optKeyFrm.pack(side=tk.BOTTOM, fill=tk.X, pady=2, before=arrowKeyFrm)
         bodyfrm.pack(fill=tk.BOTH, expand=True)
         return tab1
 
@@ -122,7 +125,8 @@ class server_win:
         self.files_lbl = tk.Label(btnFrm, text="No file selected")
         self.files_lbl.pack(side=tk.LEFT, padx=2)
         btnFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2))
-        infoFrm.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=2)
+        #pack before the canvas so only the canvas changes height
+        infoFrm.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=2, before=self.canvas)
         pathFrm = tk.Frame(infoFrm)
         tk.Button(pathFrm, text="Path", command=self.path_button_click).pack(side=tk.LEFT, padx=2)
         self.path_entry = tk.Entry(pathFrm, textvariable=self.pathStr, width=50)
@@ -335,7 +339,7 @@ class server_win:
 if __name__ == '__main__':
     #open Gui
     mainWin=server_win()
-    ip_thrd=thrd.Thread(target=mainWin.ipaddr_thread, args=(10,), daemon=True) # sec update
+    ip_thrd=thrd.Thread(target=mainWin.ipaddr_thread, args=(10,), daemon=True)
     ip_thrd.start()         
     mainWin.run()
     mainWin.exit = True

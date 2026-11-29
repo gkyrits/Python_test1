@@ -46,7 +46,9 @@ class client_win:
         botfrm = tk.Frame(self.root, relief=tk.GROOVE, borderwidth=2)
         self.connect_btn = tk.Button(botfrm, text="Connect", command=self.connect_server_click, height=1, width=10)
         self.connect_btn.pack(side=tk.RIGHT, padx=5, pady=5)
-        botfrm.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5)
+        #pack before midfrm: the packer shrinks the last-packed widget first,
+        #so this keeps botfrm's height fixed and only the notebook resizes
+        botfrm.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5, before=midfrm)
         #create client socket wrapper instance
         self.sockw = socketwork.ClientSock()
         #socket callbacks may run on the receive thread - marshal to the Tk main thread
@@ -74,7 +76,8 @@ class client_win:
         tk.Button(optKeyFrm, text="Key 3", command=lambda: self.key_press_click(socketwork.CMD_KEY_3)).pack(side=tk.LEFT, expand=True, padx=2, pady=4)
         tk.Button(optKeyFrm, text="Key 4", command=lambda: self.key_press_click(socketwork.CMD_KEY_4)).pack(side=tk.LEFT, expand=True, padx=2, pady=4)
         tk.Button(optKeyFrm, text="Key 5", command=lambda: self.key_press_click(socketwork.CMD_KEY_5)).pack(side=tk.LEFT, expand=True, padx=2, pady=4)
-        optKeyFrm.pack(side=tk.BOTTOM, fill=tk.X, pady=2)
+        #pack before arrowKeyFrm so only arrowKeyFrm changes height
+        optKeyFrm.pack(side=tk.BOTTOM, fill=tk.X, pady=2, before=arrowKeyFrm)
         bodyfrm.pack(fill=tk.BOTH, expand=True)
         return tab1
 
@@ -93,7 +96,8 @@ class client_win:
         tk.Button(btnFrm, text="Load", height=1, width=8, command=self.load_button_click).pack(side=tk.LEFT, padx=(0,5), pady=2)
         tk.Button(btnFrm, text="Send", height=1, width=8).pack(side=tk.LEFT, padx=(0,5), pady=2)
         btnFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2))
-        infoFrm.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=2)
+        #pack before the canvas so only the canvas changes height
+        infoFrm.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=2, before=self.canvas)
         ttk.Progressbar(infoFrm, mode='determinate').pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=(0, 2))
         frm.pack(fill=tk.BOTH, expand=True)
         return tab2
