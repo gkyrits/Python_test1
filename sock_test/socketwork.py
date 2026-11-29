@@ -94,7 +94,7 @@ class ServerSock:
                 self.client_sock, self.client_addr = listener.accept()
                 print(f"Accepted connection from {self.client_addr}")
                 if self.on_connect:
-                    self.on_connect(self.client_addr)
+                    self.on_connect(self.client_addr[0])
                 self._client_worker(self.client_sock)
                 if self.stop_req:
                     break                

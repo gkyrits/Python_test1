@@ -19,6 +19,9 @@ class server_win:
     WIFI_IP = '192.168.1.2'
     OPT_FILE = "server.opt"
     KEY_TIME = 300
+    STATUS_DISABLED = "Disabled"
+    STATUS_CONNECTED = "Connected"
+    STATUS_DISCONNECTED = "Disconnected"
     exit = False
 
     def __init__(self):
@@ -61,6 +64,10 @@ class server_win:
         botfrm = tk.Frame(self.root, relief=tk.GROOVE, borderwidth=2)
         self.connect_btn = tk.Button(botfrm, text="Start", command=self.start_stop_server, height=1, width=10)
         self.connect_btn.pack(side=tk.RIGHT, padx=5, pady=5)
+        self.led = tk.Frame(botfrm, width=15, height=15, relief=tk.SOLID, bg="#919191", borderwidth=1)
+        self.led.pack(side=tk.LEFT, padx=5, pady=5)
+        self.status = tk.Label(botfrm, text=self.STATUS_DISABLED, anchor=tk.W)
+        self.status.pack(side=tk.LEFT, padx=5, pady=5)
         #pack before midfrm: the packer shrinks the last-packed widget first,
         #so this keeps botfrm's height fixed and only the notebook resizes
         botfrm.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5, before=midfrm)
@@ -69,6 +76,8 @@ class server_win:
         self.sockw = socketwork.ServerSock()
         #socket callback runs on a worker thread - marshal to the Tk main thread
         self.sockw.on_key_received = lambda key_code: self.root.after(0, self.key_received, key_code)
+        self.sockw.on_connect = lambda client: self.root.after(0, self.set_status, self.STATUS_CONNECTED, client)
+        self.sockw.on_disconnect = lambda: self.root.after(0, self.set_status, self.STATUS_DISCONNECTED, "0")
 
 
     def keys_tab(self):
@@ -134,6 +143,20 @@ class server_win:
         pathFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2))
         frm.pack(fill=tk.BOTH, expand=True)
         return tab2
+
+
+    def set_status(self, status, client):
+        self.status.config(text=status)
+        if status == self.STATUS_CONNECTED:
+            self.led.config(bg="green")
+            self.status.config(text=status+" "+client)
+        elif status == self.STATUS_DISCONNECTED:
+            if self.sockw.started():
+                self.led.config(bg="red")
+                self.status.config(text=status)
+        else:
+            self.led.config(bg="#919191")
+            self.status.config(text=status)
 
 
     def key_received(self, key_code):
@@ -308,9 +331,11 @@ class server_win:
                 messagebox.showerror("Server error", str(e))
                 return
             self.connect_btn.config(text="Stop")
+            self.set_status(self.STATUS_DISCONNECTED, "0")
         else:
             self.sockw.stop()
             self.connect_btn.config(text="Start")
+            self.set_status(self.STATUS_DISABLED, "0")
 
 
 
