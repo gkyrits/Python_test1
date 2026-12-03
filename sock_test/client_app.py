@@ -7,6 +7,7 @@ from tkinter import messagebox
 import PIL.Image as Image
 import PIL.ImageTk as ImageTk
 import socketwork
+import file_transfer as ft
 
 
 class client_win:
@@ -15,6 +16,7 @@ class client_win:
     IP = '127.0.0.1'
 
     def __init__(self):
+        self.file_name = None
         self.root = tk.Tk()
         self.ipStr = tk.StringVar(value=self.IP)
         self.portStr = tk.StringVar(value=str(self.PORT))         
@@ -94,7 +96,7 @@ class client_win:
         lblFrm.pack(side=tk.TOP, fill=tk.X)
         btnFrm = tk.Frame(infoFrm)        
         tk.Button(btnFrm, text="Load", height=1, width=8, command=self.load_button_click).pack(side=tk.LEFT, padx=(0,5), pady=2)
-        tk.Button(btnFrm, text="Send", height=1, width=8).pack(side=tk.LEFT, padx=(0,5), pady=2)
+        tk.Button(btnFrm, text="Send", height=1, width=8, command=self.send_button_click).pack(side=tk.LEFT, padx=(0,5), pady=2)
         btnFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2))
         #pack before the canvas so only the canvas changes height
         infoFrm.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=2, before=self.canvas)
@@ -146,6 +148,17 @@ class client_win:
                 return
             tkimg = ImageTk.PhotoImage(img)
             self.canvas.create_image(0, 0, anchor=tk.NW, image=tkimg)
+
+
+    def send_button_click(self):
+        if self.sockw.started() and self.file_name!=None and os.path.exists(self.file_name):
+            file_transf = ft.FileTransfer(self.sockw)
+            file_transf.send_file_info(self.file_name)
+        else:
+            if not self.sockw.started():
+                messagebox.showerror("Error", "Not connected to server")
+            else:
+                messagebox.showerror("Error", "No valid file selected")
 
 
     def connect_server_click(self):

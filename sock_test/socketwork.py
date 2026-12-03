@@ -12,6 +12,9 @@ CMD_KEY_2   = 0x07
 CMD_KEY_3   = 0x08
 CMD_KEY_4   = 0x09
 CMD_KEY_5   = 0x0A
+CMD_KEY_6   = 0x0B
+
+CMD_FILE_INFO = 0x20
 
 
 def parse_port(text):
@@ -113,7 +116,7 @@ class ServerSock:
         #TCP is a byte stream - several key codes can arrive in one recv()
         print(f"receive {len(data)}bytes: {data.hex(' ')}")
         for key_code in data:
-            if CMD_KEY_UP <= key_code <= CMD_KEY_5 and self.on_key_received:
+            if CMD_KEY_UP <= key_code <= CMD_KEY_6 and self.on_key_received:
                 self.on_key_received(key_code)
 
 
