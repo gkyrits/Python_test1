@@ -40,6 +40,7 @@ class ServerSock:
         self.stop_req = False
         #callback functions ...
         self.on_key_received = None
+        self.on_file_transfer = None
         self.on_connect = None
         self.on_disconnect = None
         self.on_error = None
@@ -89,6 +90,10 @@ class ServerSock:
         return self.sock is not None and not self.stop_req
 
 
+    def get_client_sock(self):
+        return self.client_sock
+
+
     def _accept_thread(self):
         listener = self.sock
         while not self.stop_req:
@@ -114,10 +119,12 @@ class ServerSock:
 
     def _decode_data(self, data):             
         #TCP is a byte stream - several key codes can arrive in one recv()
-        print(f"receive {len(data)}bytes: {data.hex(' ')}")
-        for key_code in data:
-            if CMD_KEY_UP <= key_code <= CMD_KEY_6 and self.on_key_received:
-                self.on_key_received(key_code)
+        #print(f"receive {len(data)}bytes: {data.hex(' ')}")
+        cmd_code = data[0]
+        if CMD_KEY_UP <= cmd_code <= CMD_KEY_6 and self.on_key_received:
+            self.on_key_received(cmd_code)
+        elif cmd_code == CMD_FILE_INFO and self.on_file_transfer:
+            self.on_file_transfer(data)
 
 
     def _client_worker(self, client_sock):
@@ -221,6 +228,10 @@ class ClientSock:
 
     def started(self):
         return self.sock is not None
+
+
+    def get_sock(self):
+        return self.sock
 
 
     def _receive_worker(self, sock):

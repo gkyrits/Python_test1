@@ -17,6 +17,7 @@ class client_win:
 
     def __init__(self):
         self.file_name = None
+        self.file_transf = None
         self.root = tk.Tk()
         self.ipStr = tk.StringVar(value=self.IP)
         self.portStr = tk.StringVar(value=str(self.PORT))         
@@ -152,8 +153,8 @@ class client_win:
 
     def send_button_click(self):
         if self.sockw.started() and self.file_name!=None and os.path.exists(self.file_name):
-            file_transf = ft.FileTransfer(self.sockw)
-            file_transf.send_file_info(self.file_name)
+            self.file_transf = ft.FileTransfer(self.sockw.get_sock(),ft.SOCK_CLIENT)
+            self.file_transf.send_file_info(self.file_name)
         else:
             if not self.sockw.started():
                 messagebox.showerror("Error", "Not connected to server")

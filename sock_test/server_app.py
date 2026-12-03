@@ -10,6 +10,7 @@ import PIL.Image as Image
 import PIL.ImageTk as ImageTk
 import socketwork
 import win_ipaddr as ipaddr
+import file_transfer as ft
 
 
 class server_win:
@@ -25,6 +26,7 @@ class server_win:
     exit = False
 
     def __init__(self):
+        self.file_transf = None
         self.path_files = []
         self.file_idx = -1
         #initialize Form
@@ -75,9 +77,11 @@ class server_win:
         self.load_saved_path()
         self.sockw = socketwork.ServerSock()
         #socket callback runs on a worker thread - marshal to the Tk main thread
-        self.sockw.on_key_received = lambda key_code: self.root.after(0, self.key_received, key_code)
-        self.sockw.on_connect = lambda client: self.root.after(0, self.set_status, self.STATUS_CONNECTED, client)
-        self.sockw.on_disconnect = lambda: self.root.after(0, self.set_status, self.STATUS_DISCONNECTED, "0")
+        self.sockw.on_key_received = lambda key_code: self.root.after(0, self.on_key_received, key_code)
+        self.sockw.on_connect = lambda client_ip: self.root.after(0, self.on_connect, client_ip)
+        self.sockw.on_disconnect = lambda: self.root.after(0, self.on_disconnect)
+        self.sockw.on_file_transfer = lambda data: self.root.after(0, self.on_file_transfer, data)
+        self.sockw.on_error = lambda e: self.root.after(0, self.on_error, e)
 
 
     def keys_tab(self):
@@ -145,11 +149,11 @@ class server_win:
         return tab2
 
 
-    def set_status(self, status, client):
+    def set_status(self, status, client_ip):
         self.status.config(text=status)
         if status == self.STATUS_CONNECTED:
             self.led.config(bg="green")
-            self.status.config(text=status+" "+client)
+            self.status.config(text=status+" "+client_ip)
         elif status == self.STATUS_DISCONNECTED:
             if self.sockw.started():
                 self.led.config(bg="red")
@@ -159,7 +163,7 @@ class server_win:
             self.status.config(text=status)
 
 
-    def key_received(self, key_code):
+    def on_key_received(self, key_code):
         print(f"Key received: {key_code}")
         if key_code == socketwork.CMD_KEY_UP:
             self.up_key.config(bg="red")
@@ -191,6 +195,29 @@ class server_win:
         elif key_code == socketwork.CMD_KEY_5:
             self.optkey5.config(bg="red")
             self.root.after(self.KEY_TIME, lambda: self.optkey5.config(bg="gray90")) 
+
+
+    def on_connect(self, client_ip):
+        self.set_status(self.STATUS_CONNECTED, client_ip)
+        self.file_transf = ft.FileTransfer(self.sockw.get_client_sock(), ft.SOCK_SERVER)
+
+
+    def on_disconnect(self):
+        self.set_status(self.STATUS_DISCONNECTED, 0)
+        self.file_transf = None
+
+
+    def on_error(self, e):
+        print(f"Server App Error: {e}")
+
+
+    def on_file_transfer(self, data):
+        print(f"File transfer data received. cmd: {data[0]} len: {len(data)}")
+        if not data or self.file_transf==None:
+            return
+        if data[0] == socketwork.CMD_FILE_INFO:
+            # Handle file info here            
+            self.file_transf.receive_file_info(data)
 
 
     def load_pil_image(self, image_name):
