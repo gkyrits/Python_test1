@@ -24,6 +24,8 @@ CMD_FILE_DATA_ACK = CMD_FILE_INFO + 2
 CMD_FILE_END = CMD_FILE_INFO + 3
 CMD_FILE_CANCEL = CMD_FILE_INFO + 4
 
+RX_BUFF_SIZE = 1050
+
 
 def parse_port(text):
     """Return the port as int, or None if text is not a valid TCP port (1-65535)."""
@@ -38,7 +40,7 @@ def parse_port(text):
 # Server socket wrapper class
 #----------------------------------------------------
 class ServerSock:
-
+    
     def __init__(self):
         self.sock = None
         self.client_addr = None
@@ -138,7 +140,7 @@ class ServerSock:
     def _client_worker(self, client_sock):
         while not self.stop_req:
             try:
-                data = client_sock.recv(1024)
+                data = client_sock.recv(RX_BUFF_SIZE)
             except Exception as e:
                 if not self.stop_req:
                     print(f"Error receiving data from {self.client_addr}: {e}")
@@ -252,7 +254,7 @@ class ClientSock:
         #self.sock is not sock -> this connection was closed (and maybe replaced by a new one)
         while not self.stop_req and self.sock is sock:
             try:
-                data = sock.recv(1024)
+                data = sock.recv(RX_BUFF_SIZE)
                 if not data:
                     break                
                 self._decode_data(data)
