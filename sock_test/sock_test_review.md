@@ -2,7 +2,7 @@
 
 Review of `sock_test/` (a Tkinter TCP client/server pair). Current as of 2026-12-04, branch `develop`, commit 5b93cd2 ("fix "receive_file_info""), plus the untracked `test_server_connection.py`. Replaces the 2026-11-21 review (at c1d7019) and the earlier passes of 2026-12-04.
 
-**Status:** of the 15 bugs counted in the earlier passes (10 new, 5 left from the last review), 4 are fixed and 11 are still open. They are listed below as 10 entries: the accept-thread and close-window items are merged into bug 10. A 16th problem, found and fixed along the way (received file not shown), is in the Fixed table. Plus 9 smaller improvements.
+**Status:** of the 15 bugs counted in the earlier passes (10 new, 5 left from the last review), 5 are fixed and 10 are still open. They are listed below as 9 entries: the accept-thread and close-window items are merged into bug 9. Two more changes made along the way (received file not shown; Delete now removes the file from disk) are in the Fixed table. Plus 9 smaller improvements.
 
 ## What it does
 
@@ -10,7 +10,7 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
 
 - **Server (`server_app.py`):** shows the machine's Ethernet and Wi-Fi IPs (updated every 10 s), takes a port (8000 by default), and **Start** listens on all interfaces, one client at a time. A status line with an LED shows Disabled / Disconnected / Connected and the client IP.
   - **Keys tab:** labels laid out like a remote (Up/Left/Center/Right/Down, Key 1-5). Each key code received lights its label red for 300 ms.
-  - **Fotos tab:** **Path** picks a folder (saved to `server.opt`, loaded again at start). **Next** shows the next file, **Delete** removes it from the list (not from disk). Files the client uploads are saved into this folder and shown when complete.
+  - **Fotos tab:** **Path** picks a folder (saved to `server.opt`, loaded again at start). **Next** shows the next file, **Delete** asks for confirmation and deletes it from disk. Files the client uploads are saved into this folder and shown when complete.
 - **Client (`client_app.py`):** server IP and port, **Connect**.
   - **Keys tab:** buttons that send one key code per click.
   - **Fotos tab:** **Load** opens an image and shows it; **Send** uploads that file to the server. The progress bar is not wired up yet.
@@ -70,11 +70,9 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
 
 7. **Race in `ClientSock.send()`** (`socketwork.py:239`): `self.sock` is checked, then used; the receive thread can set it to None in between, giving "'NoneType' object has no attribute 'sendall'". Take a local copy. *(open since c1d7019)*
 
-8. **Delete asks before checking** (`server_app.py:255`): "Are you sure…?" appears before any image is shown, then nothing happens. Move the `file_idx < 0` check above the dialog. *(open since c1d7019)*
+8. **Connect blocks the GUI** (`socketwork.py:221`): `connect()` runs on the Tk thread, so an unreachable host freezes the window for up to ~20 s. *(open since c1d7019)*
 
-9. **Connect blocks the GUI** (`socketwork.py:221`): `connect()` runs on the Tk thread, so an unreachable host freezes the window for up to ~20 s. *(open since c1d7019)*
-
-10. **Accept thread problems** (`socketwork.py:150`): if `accept()` keeps failing with anything other than a timeout, it calls `on_error` in a tight loop; a timed-out `join` in `stop()` can leave an old accept thread running. Also, neither app sets a `WM_DELETE_WINDOW` handler, so sockets aren't stopped when the window closes. *(open since c1d7019)*
+9. **Accept thread problems** (`socketwork.py:150`): if `accept()` keeps failing with anything other than a timeout, it calls `on_error` in a tight loop; a timed-out `join` in `stop()` can leave an old accept thread running. Also, neither app sets a `WM_DELETE_WINDOW` handler, so sockets aren't stopped when the window closes. *(open since c1d7019)*
 
 ## Fixed
 
@@ -85,12 +83,14 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
 | A client could write files anywhere on the server (`../x`, absolute paths) | Keep only the last part of the received name; refuse empty, `.`, `..` | 5b93cd2 | `../escape.txt`, an absolute path, `..\..\win.txt` all land inside the folder; `..` is refused |
 | Names over 80 bytes or with non-ASCII made `FILE_INFO` too long and could raise `UnicodeDecodeError` | `_name_field()` always sends exactly 80 bytes; server decodes with `errors="replace"` | 81d16d9 | Long ASCII and Greek names give 80-byte fields with the extension kept |
 | Received file not shown; the first fix attempt showed file 0, because `os.listdir` order is arbitrary and the saved name can get a `(1)` suffix | `on_file_received` looks the file up by its real saved name (`file_info["path"]`) | d3ab8da | The same file sent twice shows `src.bin`, then `src(1).bin` |
+| Delete asked "Are you sure…?" before any image was shown, then did nothing | Check first, then ask | uncommitted | No dialog before an image is shown |
+| Delete removed the file only from the list, not from disk | `os.remove` after confirmation (the dialog names the file); an error is shown if it can't be deleted, a file already gone is just dropped from the list. `load_pil_image` now closes the image file, since an open file can't be deleted on Windows | uncommitted | File removed from disk and list, next file shown; "No" keeps it; no file handle left open after loading |
 
 Also removed: the dead first copy of `load_next_image` in `server_app.py` (d3ab8da).
 
 ## Smaller improvements
 
-- `filedialog.askopenfile` (`client_app.py:148`) leaves an open file handle; use `askopenfilename`. `Image.open` is never closed either.
+- `filedialog.askopenfile` (`client_app.py:148`) leaves an open file handle; use `askopenfilename`. In the client `Image.open` is never closed either (fixed in the server).
 - The folder list includes subfolders and non-image files (filter commented out in `update_path_info`, `server_app.py:277`). Now that clients can upload any file into this folder, it shows up more often.
 - Images are stretched without keeping the aspect ratio; before the tab is drawn `winfo_width()` can be 1.
 - `from tkinter import Image` is overwritten by `PIL.Image` in both apps; `global tkimg` would be clearer as `self.tkimg`.
@@ -103,6 +103,6 @@ Also removed: the dead first copy of `load_next_image` in `server_app.py` (d3ab8
 ## Suggested order
 
 1. Close files and handle transfer errors and cancel (bugs 1, 2), then wire up the progress bar from `packet_number × packet_size / size`.
-2. Thread-safe IP updates and a close-window handler (bugs 4, 10).
+2. Thread-safe IP updates and a close-window handler (bugs 4, 9).
 3. Fix the test (bug 5) and commit it, and add a headless loopback transfer test (as used for this review) that compares the received file with the source.
 4. The rest: stale path (6), u32 packet numbers (3), and the smaller items.

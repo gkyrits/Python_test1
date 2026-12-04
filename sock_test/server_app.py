@@ -236,9 +236,9 @@ class server_win:
 
     def load_pil_image(self, image_name):
         try:
-            img = Image.open(image_name)
-            img = img.resize((self.canvas.winfo_width(), self.canvas.winfo_height()), resample = Image.BILINEAR)
-            return img
+            #"with" closes the file - an open file can't be deleted on Windows
+            with Image.open(image_name) as img:
+                return img.resize((self.canvas.winfo_width(), self.canvas.winfo_height()), resample = Image.BILINEAR)
         except Exception as e:
             print(f"Error loading image: {e}")
             return None
@@ -253,13 +253,20 @@ class server_win:
 
         
     def delete_current_image(self):
-        if not self.path_files:
-            return
-        #confirm deletion
-        if not messagebox.askyesno("Confirm Delete", "Are you sure you want to delete this image?"):
-            return
-        if self.file_idx < 0:
+        if not self.path_files or self.file_idx < 0:
             #nothing shown yet
+            return
+        file_name = self.path_files[self.file_idx]
+        file_path = os.path.join(self.pathStr.get(), file_name)
+        #confirm deletion
+        if not messagebox.askyesno("Confirm Delete", f"Delete {file_name} from disk?"):
+            return
+        try:
+            os.remove(file_path)
+        except FileNotFoundError:
+            pass    #already gone - just drop it from the list
+        except OSError as e:
+            messagebox.showerror("Delete error", f"Can't delete {file_name}:\n{e}")
             return
         del self.path_files[self.file_idx]
         if self.file_idx >= len(self.path_files):
