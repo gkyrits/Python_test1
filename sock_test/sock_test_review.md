@@ -2,7 +2,7 @@
 
 Review of `sock_test/` (a Tkinter TCP client/server pair). Current as of 2026-12-04, branch `develop`, commit 5b93cd2 ("fix "receive_file_info""), plus the untracked `test_server_connection.py`. Replaces the 2026-11-21 review (at c1d7019) and the earlier passes of 2026-12-04.
 
-**Status:** of the 15 bugs counted in the earlier passes (10 new, 5 left from the last review), 5 are fixed and 10 are still open. They are listed below as 9 entries: the accept-thread and close-window items are merged into bug 9. Two more changes made along the way (received file not shown; Delete now removes the file from disk) are in the Fixed table. Plus 9 smaller improvements.
+**Status:** of the 15 bugs counted in the earlier passes (10 new, 5 left from the last review), 5 are fixed and 10 are still open. They are listed below as 9 entries: the accept-thread and close-window items are merged into bug 9. Other changes made along the way (received file not shown; Delete now removes the file from disk; the upload progress bar) are in the Fixed table. Plus 9 smaller improvements.
 
 ## What it does
 
@@ -13,7 +13,7 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
   - **Fotos tab:** **Path** picks a folder (saved to `server.opt`, loaded again at start). **Next** shows the next file, **Delete** asks for confirmation and deletes it from disk. Files the client uploads are saved into this folder and shown when complete.
 - **Client (`client_app.py`):** server IP and port, **Connect**.
   - **Keys tab:** buttons that send one key code per click.
-  - **Fotos tab:** **Load** opens an image and shows it; **Send** uploads that file to the server. The progress bar is not wired up yet.
+  - **Fotos tab:** **Load** opens an image and shows it; **Send** uploads that file to the server; the progress bar under the buttons follows the upload.
 - **`win_ipaddr.py`:** IPv4 address, netmask, gateway, MAC and Wi-Fi SSID of the Ethernet/Wi-Fi interfaces that are up, on Windows (ctypes) and Linux (`/sys`, ioctl, `iwgetid`/`iw`/`nmcli`). Despite the name it isn't Windows-only.
 
 ## Protocol
@@ -58,6 +58,7 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
    - `FileTransfer` calls `sendall` directly on the socket from Tk callbacks. If the connection drops, the exception escapes into Tk (a traceback on the console, no message box), and `ClientSock` doesn't notice the broken connection the way it does in `send()`.
    - The client is never told when the server gives up. If the server can't open the target file (for example the path is still the default "No path"), it prints an error and then still requests and discards every block. If it refuses the name (empty, `.` or `..`), it sends nothing and the client waits forever. This is what `FILE_CANCEL` is for.
    - The client ignores `FILE_END`/`FILE_CANCEL` and never shows that a transfer finished. The server doesn't check the received size before calling the upload complete.
+   - An empty (0-byte) file is never saved: the server opens the output file only when the first data block arrives, and a 0-byte upload goes straight to `FILE_END`. Found while testing the progress bar.
    - `_send_file_data` (`file_transfer.py:100`) leaves `data`/`datasize` unset if the file isn't open, and uses `self.file_info.get` without a None check, so an unexpected `DATA_REQ` raises `NameError`/`AttributeError`.
 
 3. **Files over 64 MiB fail.** The packet number is a u16 (`file_transfer.py:71`): at block 65536 `struct.pack('>H')` raises `struct.error` on the server and the transfer stops. Use a u32 or send a byte offset instead. The u32 size field also limits files to 4 GiB.
@@ -85,6 +86,7 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
 | Received file not shown; the first fix attempt showed file 0, because `os.listdir` order is arbitrary and the saved name can get a `(1)` suffix | `on_file_received` looks the file up by its real saved name (`file_info["path"]`) | d3ab8da | The same file sent twice shows `src.bin`, then `src(1).bin` |
 | Delete asked "Are you sure…?" before any image was shown, then did nothing | Check first, then ask | uncommitted | No dialog before an image is shown |
 | Delete removed the file only from the list, not from disk | `os.remove` after confirmation (the dialog names the file); an error is shown if it can't be deleted, a file already gone is just dropped from the list. `load_pil_image` now closes the image file, since an open file can't be deleted on Windows | uncommitted | File removed from disk and list, next file shown; "No" keeps it; no file handle left open after loading |
+| Progress bar not wired up | `FileTransfer.on_progress(sent, total)` fires on the client after each block and at the end; `client_win.on_progress` sets the bar (0-100) | uncommitted | Over loopback: 5000 bytes gives 20.5, 41.0, 61.4, 81.9, 100; 1-byte and 1024-byte files reach 100; an empty file shows 100 |
 
 Also removed: the dead first copy of `load_next_image` in `server_app.py` (d3ab8da).
 
@@ -102,7 +104,7 @@ Also removed: the dead first copy of `load_next_image` in `server_app.py` (d3ab8
 
 ## Suggested order
 
-1. Close files and handle transfer errors and cancel (bugs 1, 2), then wire up the progress bar from `packet_number × packet_size / size`.
+1. Close files and handle transfer errors and cancel (bugs 1, 2), and save empty files.
 2. Thread-safe IP updates and a close-window handler (bugs 4, 9).
 3. Fix the test (bug 5) and commit it, and add a headless loopback transfer test (as used for this review) that compares the received file with the source.
 4. The rest: stale path (6), u32 packet numbers (3), and the smaller items.

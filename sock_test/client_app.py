@@ -103,7 +103,8 @@ class client_win:
         btnFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2))
         #pack before the canvas so only the canvas changes height
         infoFrm.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=2, before=self.canvas)
-        ttk.Progressbar(infoFrm, mode='determinate').pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=(0, 2))
+        self.progress = ttk.Progressbar(infoFrm, mode='determinate', maximum=100)
+        self.progress.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=(0, 2))
         frm.pack(fill=tk.BOTH, expand=True)
         return tab2
 
@@ -124,6 +125,11 @@ class client_win:
             return
         if data[0] == socketwork.CMD_FILE_DATA_REQ:                  
             self.file_transf.receive_file_data_request(data)     
+
+
+    def on_progress(self, sent, total):
+        #an empty file is complete as soon as it starts
+        self.progress["value"] = sent * 100 / total if total else 100
 
 
     def load_pil_image(self, image_name):
@@ -149,6 +155,8 @@ class client_win:
                 filetypes=[("Images", "*.png *.jpg *.jpeg"), ("All files", "*.*")] )
         if file_path:
             global tkimg
+            #a new file - the bar belongs to the previous upload
+            self.progress["value"] = 0
             self.file_name = file_path.name
             self.get_file_info(self.file_name)
             self.canvas.delete("all")
@@ -164,6 +172,9 @@ class client_win:
     def send_button_click(self):
         if self.sockw.started() and self.file_name!=None and os.path.exists(self.file_name):
             self.file_transf = ft.FileTransfer(self.sockw.get_sock())
+            #runs on the Tk thread (data requests arrive through root.after), so it can set the bar directly
+            self.file_transf.on_progress = self.on_progress
+            self.progress["value"] = 0
             self.file_transf.send_file_info(self.file_name)
         else:
             if not self.sockw.started():

@@ -14,6 +14,8 @@ class FileTransfer:
         self.packet_number = 0
         self.packet_size = self.PACKET_SIZE
         self.on_file_received = None
+        #client side: on_progress(sent_bytes, total_bytes) after each block and at the end
+        self.on_progress = None
 
 
     #client side: send file info to the server
@@ -114,6 +116,8 @@ class FileTransfer:
             buffer = socketwork.CMD_FILE_DATA_ACK.to_bytes(1, 'big') + struct.pack('>H', self.packet_number) + struct.pack('>H', datasize) + data.ljust(datasize, b'\0')
             self.sock.sendall(buffer)
             print(f"Sent file data: packet_number={self.packet_number}, packet_size={datasize}")
+            if self.on_progress:
+                self.on_progress(self.packet_number * self.packet_size + datasize, self.file_info.get("size", 0))
 
 
     #client side: send end of file
@@ -122,6 +126,9 @@ class FileTransfer:
             buffer = socketwork.CMD_FILE_END.to_bytes(1, 'big')
             self.sock.sendall(buffer)
             print("Sent file end command")
+            if self.on_progress and self.file_info:
+                size = self.file_info.get("size", 0)
+                self.on_progress(size, size)
 
 
     #server side: open file for writing
