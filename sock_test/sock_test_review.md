@@ -4,11 +4,15 @@ Review of `sock_test/` (a Tkinter TCP client/server pair). Written 2026-12-04 on
 
 **Update (2026-12-04, second pass):** the only code change since the first pass is uncommitted: `socketwork.py` now reads with `recv(RX_BUFF_SIZE)` (1050) instead of `recv(1024)`. With it, transfers over loopback arrive intact (a 300 KB random file came through byte-identical). That fixes the visible symptom of bug 1, but not its cause; see bugs 1 and 2. Everything else below is unchanged.
 
-**Update (2026-12-04, third pass):** the buffer change is now committed as 163cd40 ("fix receive buffer"). Uncommitted on top of it:
+**Update (2026-12-04, third pass):** the buffer change is now committed as 163cd40 ("fix receive buffer"). On top of it, now committed as d3ab8da ("fix transfer files"):
 - `server_app.py`: the dead first copy of `load_next_image` is removed.
 - `server_app.py` + `file_transfer.py`: after a completed upload the server reloads the folder list and shows the received file (`on_file_received`). `FileTransfer` stores the real saved path in `file_info["path"]`, so a file saved as `name(1).ext` is found too. Checked headless: the same file sent twice was shown as `src.bin`, then `src(1).bin`.
 
 Rerun at this pass: a 300 KB loopback transfer arrives byte-identical; key presses during a transfer are still lost (11 of 200 arrived); the unit test still fails. `client_app.py`, `socketwork.py` (except a blank line), `win_ipaddr.py` and the test are unchanged. 14 of the 15 bugs are still open; bug 1 is partly fixed and bug 6 slightly reduced.
+
+**Update (2026-12-04, fourth pass): message framing added (uncommitted).** `socketwork.split_messages()` keeps a receive buffer per connection and hands on only complete messages (1 byte for keys, `FILE_END` and `FILE_CANCEL`; 85 for `FILE_INFO`; 5 for `DATA_REQ`; 5 + length for `DATA_ACK`). An unknown byte is dropped so the stream resyncs. `ServerSock` and `ClientSock` both use it. Since the receiver now relies on exact lengths, `FileTransfer._name_field()` always sends the name as exactly 80 bytes: a longer name is shortened on a character boundary, keeping the extension. The server decodes it with `errors="replace"`. Checked: the same message stream split 1 byte at a time, in random chunks and all at once gives the same messages; 200 of 200 key presses arrive during a 300 KB transfer (was 11), and the file is byte-identical. This fixes **bugs 1, 2 and 4**; 11 of the 15 are still open.
+
+**Update (2026-12-04, fifth pass):** the framing change is committed as 81d16d9 ("fix "no message framing" & "Unchecked file names""). No other code changed. Despite the commit message, **bug 3 (unchecked file names) is not fixed**: the commit holds only the framing and `_name_field` changes, and `_open_file_for_writing` (`file_transfer.py:124`) still joins the received name onto the folder. Checked: a `FILE_INFO` with the name `../escape.txt` created `escape.txt` next to the target folder, not in it. The unit test still fails. Bug 3 was then fixed in this pass (uncommitted, see bug 3), so **10 of the 15 bugs are still open**.
 
 ## What it does
 
@@ -35,7 +39,7 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
 
 The transfer is stop-and-wait: the server requests block N, the client answers, the server writes it and requests N+1, until the client's offset passes the file size and it sends `FILE_END`. On the server the received name is joined to the Fotos path; an existing name gets `(1)`, `(2)`… appended.
 
-There is still no framing: each `recv()` is treated as exactly one message. The two most serious bugs below come from that.
+Messages are framed by length: `socketwork.split_messages()` buffers what `recv()` returns and hands on only complete messages (added in the fourth pass; before that each `recv()` was treated as exactly one message, which caused bugs 1 and 2).
 
 ## Structure
 
@@ -58,17 +62,17 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
 
 ### New since c1d7019
 
-1. **Received files are corrupted (any file over 1019 bytes). Partly fixed: the symptom is gone on loopback, the cause is not.**
+1. **Fixed (fourth pass, framing).** **Received files are corrupted (any file over 1019 bytes). Partly fixed: the symptom is gone on loopback, the cause is not.**
    *Now:* `recv(1050)` holds a whole 1029-byte block, so on loopback and on a typical LAN each block arrives in one piece. But TCP does not keep message boundaries. `recv` can still return part of a block (a link with a smaller MTU such as a VPN, or Wi-Fi retransmits), and the server then writes a short block and reads the rest as a new command, as described below. And a key press sent right before a block can arrive in the same `recv`: `data[0]` is then the key, the block is thrown away, and the server waits forever for a block that never comes. The transfer stalls with no error. The fix below is still needed; `RX_BUFF_SIZE` can stay as the read size.
    *Before the change:* `socketwork.py:141` read `recv(1024)`, but a full data block is 5 + 1024 = 1029 bytes. The server gets the first 1024 bytes, writes 1019 data bytes at offset N×1024 and asks for the next block, so the last 5 bytes of every full block are left as zeros in the file. The 5 left-over bytes arrive in the next `recv` and are decoded as a new command: usually ignored, but if the first one is 0x01-0x0B a key lights up, and if it is 0x22 the server runs `receive_file_data` on it and sends a second request, starting a second request chain running alongside the first.
    Reproduced headless with `ServerSock`/`ClientSock`/`FileTransfer` over loopback: a 5000-byte random file arrived as 5000 bytes with bytes 1019-1023, 2043-2047, 3067-3071 and 4091-4095 zeroed.
    **Fix:** read by message, not by `recv`. Keep a receive buffer per connection, and only hand a message on once all of it has arrived: 1 byte for keys and `FILE_END`, 5 for `DATA_REQ`, 85 for `FILE_INFO`, 5 + length for `DATA_ACK`. Or put a length prefix on every message. Lowering the packet size to 1019 would only hide the problem; on a real network TCP can split even short messages.
 
-2. **Several key presses in one `recv` are lost again.** This was fixed in c1d7019 (bug 3 there), but the new `ServerSock._decode_data` (`socketwork.py:130`) only looks at `data[0]`, although the comment above it still says several codes can arrive together. Fast clicks, or a click during a transfer, drop keys. Not affected by the `RX_BUFF_SIZE` change (a bigger buffer can only merge more). Reproduced over loopback: 200 Up presses sent 2 ms apart during a 300 KB transfer, 12 lit up on the server. The buffer from bug 1 fixes this too.
+2. **Fixed (fourth pass, framing).** **Several key presses in one `recv` are lost again.** This was fixed in c1d7019 (bug 3 there), but the new `ServerSock._decode_data` (`socketwork.py:130`) only looks at `data[0]`, although the comment above it still says several codes can arrive together. Fast clicks, or a click during a transfer, drop keys. Not affected by the `RX_BUFF_SIZE` change (a bigger buffer can only merge more). Reproduced over loopback: 200 Up presses sent 2 ms apart during a 300 KB transfer, 12 lit up on the server. The buffer from bug 1 fixes this too.
 
-3. **The client can write files anywhere on the server's disk.** `file_transfer.py:110` joins the name from the network straight onto the Fotos path. A name such as `../../.bashrc`, or an absolute path (which makes `os.path.join` throw away the folder), creates a file outside it. The server listens on all interfaces with no authentication, so anyone on the LAN can do this. The `(1)` suffix stops it from overwriting files that exist, but not from creating new ones (for example in an autostart folder). **Fix:** `name = os.path.basename(name.replace("\\", "/"))`, and reject an empty name, `.` or `..`.
+3. **Fixed (fifth pass, uncommitted): `receive_file_info` keeps only the last part of the name and rejects empty, `.` and `..`. Checked with `../escape.txt`, an absolute path, `..\..\win.txt` and `..`: nothing is written outside the folder.** **The client can write files anywhere on the server's disk.** `file_transfer.py:110` joins the name from the network straight onto the Fotos path. A name such as `../../.bashrc`, or an absolute path (which makes `os.path.join` throw away the folder), creates a file outside it. The server listens on all interfaces with no authentication, so anyone on the LAN can do this. The `(1)` suffix stops it from overwriting files that exist, but not from creating new ones (for example in an autostart folder). **Fix:** `name = os.path.basename(name.replace("\\", "/"))`, and reject an empty name, `.` or `..`.
 
-4. **Long or non-ASCII names break the info message.** `send_file_info` pads the name with `ljust(80)` but never shortens it (`file_transfer.py:27`), so a name over 80 UTF-8 bytes makes the message longer than 85 bytes. The server keeps only 80 bytes, which can cut a multi-byte character in half, and then `.decode()` (`file_transfer.py:40`) raises `UnicodeDecodeError` inside a Tk callback, so the transfer silently stalls. Shorten on the client (on a character boundary, keeping the extension) and decode with `errors="replace"` on the server.
+4. **Fixed (fourth pass, `_name_field`).** **Long or non-ASCII names break the info message.** `send_file_info` pads the name with `ljust(80)` but never shortens it (`file_transfer.py:27`), so a name over 80 UTF-8 bytes makes the message longer than 85 bytes. The server keeps only 80 bytes, which can cut a multi-byte character in half, and then `.decode()` (`file_transfer.py:40`) raises `UnicodeDecodeError` inside a Tk callback, so the transfer silently stalls. Shorten on the client (on a character boundary, keeping the extension) and decode with `errors="replace"` on the server.
 
 5. **Files left open.**
    - Client: `fd` is never closed after `FILE_END`, and each **Send** makes a new `FileTransfer` without closing the old one. On Windows the source file stays locked until the client exits.
@@ -111,7 +115,7 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
 
 ## Suggested order
 
-1. Message framing in `socketwork` (fixes bugs 1 and 2), and `basename` on the received name (bug 3). These are small and make the feature correct and safe.
+1. ~~Message framing in `socketwork` (fixes bugs 1 and 2) and `basename` on the received name (bug 3)~~ done.
 2. Close files and handle errors and cancel (5, 6), then wire up the progress bar from `packet_number × packet_size / size`.
 3. Thread-safe IP updates and a close-window handler (8, old 5).
 4. Fix the test, and add a headless loopback transfer test (as used for this review) that compares the received file with the source.

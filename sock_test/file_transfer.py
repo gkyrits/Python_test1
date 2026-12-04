@@ -52,6 +52,12 @@ class FileTransfer:
             return
         fsize = struct.unpack('>I', data[1:5])[0]
         fname = data[5:socketwork.FILE_INFO_LEN].rstrip(b'\0').decode(errors="replace")
+        #the name comes from the network - keep only the last part, so "../x" or "/etc/x"
+        #can't write outside self.path (both separators, the client may be on Windows)
+        fname = os.path.basename(fname.replace("\\", "/"))
+        if fname in ("", ".", ".."):
+            print("Invalid file name received")
+            return
         self.file_info = {"name": fname, "size": fsize}
         print(f"Received file info: {self.file_info}")
         self.packet_number = 0
