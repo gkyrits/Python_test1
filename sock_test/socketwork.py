@@ -244,6 +244,7 @@ class ClientSock:
     def get_sock(self):
         return self.sock
 
+
     def _decode_data(self, data):
         print(f"Received {len(data)} cmd: {data[0]}")
         if CMD_FILE_INFO <= data[0] <= CMD_FILE_CANCEL and self.on_file_transfer:

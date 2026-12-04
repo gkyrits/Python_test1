@@ -200,6 +200,7 @@ class server_win:
     def on_connect(self, client_ip):
         self.set_status(self.STATUS_CONNECTED, client_ip)
         self.file_transf = ft.FileTransfer(self.sockw.get_client_sock(), self.pathStr.get())
+        self.file_transf.on_file_received = lambda file_info: self.root.after(0, self.on_file_received, file_info)
 
 
     def on_disconnect(self):
@@ -221,6 +222,16 @@ class server_win:
             self.file_transf.receive_file_data(data)
         elif data[0] == socketwork.CMD_FILE_END:
             self.file_transf.receive_file_end(data)
+
+
+    def on_file_received(self, file_info):
+        print(f"File received: {file_info}")
+        self.update_path_info()
+        #show the received file - look it up by name, os.listdir() order is arbitrary
+        name = os.path.basename(file_info.get("path", file_info["name"]))
+        if name in self.path_files:
+            self.show_image(self.path_files.index(name))
+        
 
 
     def load_pil_image(self, image_name):
@@ -261,24 +272,6 @@ class server_win:
             self.canvas.delete("all")
             self.files_lbl.config(text="No file selected")
             self.image_label.config(text="No image")
-
-
-    def load_next_image(self):
-        # Implement the functionality for the Load button here
-        file_path = filedialog.askopenfile( title="Open File",
-                filetypes=[("Images", "*.png *.jpg *.jpeg"), ("All files", "*.*")] )
-        if file_path:
-            global tkimg
-            self.file_name = file_path.name
-            self.get_file_info(self.file_name)
-            self.canvas.delete("all")
-            #self.img = tk.PhotoImage(file=file_path.name)
-            img = self.load_pil_image(self.file_name)
-            if img is None:                
-                self.canvas.create_text(10, 10, anchor=tk.NW, text="No Supported Image File")
-                return
-            tkimg = ImageTk.PhotoImage(img)
-            self.canvas.create_image(0, 0, anchor=tk.NW, image=tkimg)
 
 
     def update_path_info(self):

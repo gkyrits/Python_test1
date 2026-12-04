@@ -13,6 +13,7 @@ class FileTransfer:
         self.fd = None
         self.packet_number = 0
         self.packet_size = self.PACKET_SIZE
+        self.on_file_received = None
 
 
     #client side: send file info to the server
@@ -117,6 +118,8 @@ class FileTransfer:
             try:
                 print(f"Opening file for writing: {file_path}")
                 self.fd = open(file_path, "w+b")
+                #the saved name can differ from the sent one - (1), (2).. suffix
+                self.file_info["path"] = file_path
             except Exception as e:
                 print(f"Failed to open file {file_path}: {e}")
                 return
@@ -157,6 +160,8 @@ class FileTransfer:
             try:
                 self.fd.close()
                 self.fd = None
+                if self.on_file_received:
+                    self.on_file_received(self.file_info)
             except Exception as e:
                 print(f"Failed to close file {self.file_info.get('name')}: {e}")
         self.file_info = None
