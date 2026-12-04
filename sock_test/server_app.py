@@ -199,7 +199,7 @@ class server_win:
 
     def on_connect(self, client_ip):
         self.set_status(self.STATUS_CONNECTED, client_ip)
-        self.file_transf = ft.FileTransfer(self.sockw.get_client_sock(), ft.SOCK_SERVER)
+        self.file_transf = ft.FileTransfer(self.sockw.get_client_sock(), self.pathStr.get())
 
 
     def on_disconnect(self):
@@ -215,9 +215,12 @@ class server_win:
         print(f"File transfer data received. cmd: {data[0]} len: {len(data)}")
         if not data or self.file_transf==None:
             return
-        if data[0] == socketwork.CMD_FILE_INFO:
-            # Handle file info here            
+        if data[0] == socketwork.CMD_FILE_INFO:                  
             self.file_transf.receive_file_info(data)
+        elif data[0] == socketwork.CMD_FILE_DATA_ACK:
+            self.file_transf.receive_file_data(data)
+        elif data[0] == socketwork.CMD_FILE_END:
+            self.file_transf.receive_file_end(data)
 
 
     def load_pil_image(self, image_name):

@@ -13,8 +13,16 @@ CMD_KEY_3   = 0x08
 CMD_KEY_4   = 0x09
 CMD_KEY_5   = 0x0A
 CMD_KEY_6   = 0x0B
+CMD_KEY_7   = 0x0C
+CMD_KEY_8   = 0x0D
+CMD_KEY_9   = 0x0E
+CMD_KEY_0   = 0x0F
 
 CMD_FILE_INFO = 0x20
+CMD_FILE_DATA_REQ = CMD_FILE_INFO + 1
+CMD_FILE_DATA_ACK = CMD_FILE_INFO + 2
+CMD_FILE_END = CMD_FILE_INFO + 3
+CMD_FILE_CANCEL = CMD_FILE_INFO + 4
 
 
 def parse_port(text):
@@ -39,11 +47,11 @@ class ServerSock:
         self.accept_thrd = None
         self.stop_req = False
         #callback functions ...
-        self.on_key_received = None
-        self.on_file_transfer = None
+        self.on_key_received = None        
         self.on_connect = None
         self.on_disconnect = None
         self.on_error = None
+        self.on_file_transfer = None
 
 
     def start(self,port=8000):
@@ -123,7 +131,7 @@ class ServerSock:
         cmd_code = data[0]
         if CMD_KEY_UP <= cmd_code <= CMD_KEY_6 and self.on_key_received:
             self.on_key_received(cmd_code)
-        elif cmd_code == CMD_FILE_INFO and self.on_file_transfer:
+        elif CMD_FILE_INFO <= cmd_code <= CMD_FILE_CANCEL and self.on_file_transfer:
             self.on_file_transfer(data)
 
 
@@ -160,6 +168,7 @@ class ClientSock:
         self.lock = thrd.Lock()
         self.on_disconnect = None
         self.on_error = None
+        self.on_file_transfer = None
 
 
     def connect(self, host='127.0.0.1', port=8000):
@@ -233,6 +242,11 @@ class ClientSock:
     def get_sock(self):
         return self.sock
 
+    def _decode_data(self, data):
+        print(f"Received {len(data)} cmd: {data[0]}")
+        if CMD_FILE_INFO <= data[0] <= CMD_FILE_CANCEL and self.on_file_transfer:
+            self.on_file_transfer(data)
+
 
     def _receive_worker(self, sock):
         #self.sock is not sock -> this connection was closed (and maybe replaced by a new one)
@@ -240,8 +254,8 @@ class ClientSock:
             try:
                 data = sock.recv(1024)
                 if not data:
-                    break
-                print(f"Received {len(data)} bytes: {data}")
+                    break                
+                self._decode_data(data)
             except Exception as e:
                 if not self.stop_req and self.sock is sock:
                     print(f"Error receiving data: {e}")

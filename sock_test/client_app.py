@@ -55,8 +55,10 @@ class client_win:
         #create client socket wrapper instance
         self.sockw = socketwork.ClientSock()
         #socket callbacks may run on the receive thread - marshal to the Tk main thread
-        self.sockw.on_disconnect = lambda: self.root.after(0, self.disconnect_evnt)
-        self.sockw.on_error = lambda e: self.root.after(0, self.error_evnt, e)
+        self.sockw.on_disconnect = lambda: self.root.after(0, self.on_disconnect)
+        self.sockw.on_error = lambda e: self.root.after(0, self.on_error, e)
+        self.sockw.on_file_transfer = lambda data: self.root.after(0, self.on_file_transfer, data)
+
 
     def keys_tab(self):
         #add a sample tab to the notebook
@@ -106,14 +108,22 @@ class client_win:
         return tab2
 
 
-    def disconnect_evnt(self):
+    def on_disconnect(self):
         print("Disconnected from server")
         self.connect_btn.config(text="Connect")
 
 
-    def error_evnt(self, e):
+    def on_error(self, e):
         #show message box for error
         messagebox.showerror("Error", str(e))
+
+
+    def on_file_transfer(self, data):
+        print(f"File transfer data received. cmd: {data[0]}")
+        if not data or self.file_transf==None:
+            return
+        if data[0] == socketwork.CMD_FILE_DATA_REQ:                  
+            self.file_transf.receive_file_data_request(data)     
 
 
     def load_pil_image(self, image_name):
@@ -153,7 +163,7 @@ class client_win:
 
     def send_button_click(self):
         if self.sockw.started() and self.file_name!=None and os.path.exists(self.file_name):
-            self.file_transf = ft.FileTransfer(self.sockw.get_sock(),ft.SOCK_CLIENT)
+            self.file_transf = ft.FileTransfer(self.sockw.get_sock())
             self.file_transf.send_file_info(self.file_name)
         else:
             if not self.sockw.started():
