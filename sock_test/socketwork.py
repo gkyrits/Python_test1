@@ -26,6 +26,49 @@ CMD_FILE_CANCEL = CMD_FILE_INFO + 4
 
 RX_BUFF_SIZE = 1050
 
+#message sizes (see file_transfer.py for the layouts)
+FILE_NAME_LEN = 80
+FILE_INFO_LEN = 1 + 4 + FILE_NAME_LEN    #cmd + size + name
+FILE_HDR_LEN = 1 + 2 + 2                 #cmd + packet number + packet size/length
+
+
+def _message_length(buf):
+    """Length of the message at the start of buf, 0 if more bytes are needed
+    to know it, or None if buf[0] is not a known command."""
+    cmd = buf[0]
+    if CMD_KEY_UP <= cmd <= CMD_KEY_0 or cmd in (CMD_FILE_END, CMD_FILE_CANCEL):
+        return 1
+    if cmd == CMD_FILE_INFO:
+        return FILE_INFO_LEN
+    if cmd == CMD_FILE_DATA_REQ:
+        return FILE_HDR_LEN
+    if cmd == CMD_FILE_DATA_ACK:
+        if len(buf) < FILE_HDR_LEN:
+            return 0
+        return FILE_HDR_LEN + int.from_bytes(buf[3:5], 'big')
+    return None
+
+
+def split_messages(buf):
+    """Remove the complete messages from the start of buf (a bytearray) and return them.
+
+    TCP is a byte stream: one recv() can hold part of a message or several
+    messages. Bytes of an incomplete message stay in buf for the next recv().
+    """
+    messages = []
+    while buf:
+        length = _message_length(buf)
+        if length is None:
+            #unknown command - drop the byte and resync on the next one
+            print(f"Unknown command 0x{buf[0]:02x} dropped")
+            del buf[0]
+            continue
+        if length == 0 or len(buf) < length:
+            break
+        messages.append(bytes(buf[:length]))
+        del buf[:length]
+    return messages
+
 
 def parse_port(text):
     """Return the port as int, or None if text is not a valid TCP port (1-65535)."""
@@ -127,9 +170,8 @@ class ServerSock:
         print("Accept thread exiting")
 
 
-    def _decode_data(self, data):             
-        #TCP is a byte stream - several key codes can arrive in one recv()
-        #print(f"receive {len(data)}bytes: {data.hex(' ')}")
+    def _decode_data(self, data):
+        #data is one complete message (see split_messages)
         cmd_code = data[0]
         if CMD_KEY_UP <= cmd_code <= CMD_KEY_6 and self.on_key_received:
             self.on_key_received(cmd_code)
@@ -138,6 +180,7 @@ class ServerSock:
 
 
     def _client_worker(self, client_sock):
+        rx_buf = bytearray()
         while not self.stop_req:
             try:
                 data = client_sock.recv(RX_BUFF_SIZE)
@@ -149,7 +192,9 @@ class ServerSock:
                 break
             if not data:
                 break
-            self._decode_data(data)
+            rx_buf += data
+            for msg in split_messages(rx_buf):
+                self._decode_data(msg)
         print(f"Closing connection to {self.client_addr}")
         client_sock.close()
         self.client_sock = None
@@ -253,12 +298,15 @@ class ClientSock:
 
     def _receive_worker(self, sock):
         #self.sock is not sock -> this connection was closed (and maybe replaced by a new one)
+        rx_buf = bytearray()
         while not self.stop_req and self.sock is sock:
             try:
                 data = sock.recv(RX_BUFF_SIZE)
                 if not data:
-                    break                
-                self._decode_data(data)
+                    break
+                rx_buf += data
+                for msg in split_messages(rx_buf):
+                    self._decode_data(msg)
             except Exception as e:
                 if not self.stop_req and self.sock is sock:
                     print(f"Error receiving data: {e}")

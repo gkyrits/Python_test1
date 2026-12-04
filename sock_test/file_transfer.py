@@ -25,8 +25,21 @@ class FileTransfer:
         print(f"Sending file info: {self.file_info}")
         if self.sock:
             #contruct a packed buffer consist of 1byte command + 4byte filesize (big-endian) + 80bytes filename
-            buffer = socketwork.CMD_FILE_INFO.to_bytes(1, 'big') + struct.pack('>I', fsize) + fname.encode().ljust(80, b'\0')
+            buffer = socketwork.CMD_FILE_INFO.to_bytes(1, 'big') + struct.pack('>I', fsize) + self._name_field(fname)
             self.sock.sendall(buffer)
+
+
+    @staticmethod
+    def _name_field(fname):
+        #the receiver splits messages by length, so the name must be exactly FILE_NAME_LEN bytes:
+        #shorten a long name (keeping the extension, never cutting a UTF-8 character) and pad with NULs
+        maxlen = socketwork.FILE_NAME_LEN
+        base, ext = os.path.splitext(fname)
+        if len(ext.encode()) > maxlen // 2:
+            base, ext = fname, ""
+        while len((base + ext).encode()) > maxlen:
+            base = base[:-1]
+        return (base + ext).encode().ljust(maxlen, b'\0')
 
 
     #server side: receive file info from the client
@@ -34,11 +47,11 @@ class FileTransfer:
         if data[0] != socketwork.CMD_FILE_INFO:
             print("Invalid file info command")
             return
-        if len(data) < 85:
+        if len(data) < socketwork.FILE_INFO_LEN:
             print("Invalid file info received")
             return
         fsize = struct.unpack('>I', data[1:5])[0]
-        fname = data[5:85].rstrip(b'\0').decode()
+        fname = data[5:socketwork.FILE_INFO_LEN].rstrip(b'\0').decode(errors="replace")
         self.file_info = {"name": fname, "size": fsize}
         print(f"Received file info: {self.file_info}")
         self.packet_number = 0
