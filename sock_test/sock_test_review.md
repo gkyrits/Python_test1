@@ -2,7 +2,7 @@
 
 Review of `sock_test/` (a Tkinter TCP client/server pair). Current as of 2026-12-04, branch `develop`, commit 5b93cd2 ("fix "receive_file_info""), plus the untracked `test_server_connection.py`. Replaces the 2026-11-21 review (at c1d7019) and the earlier passes of 2026-12-04.
 
-**Status:** of the 15 bugs counted in the earlier passes (10 new, 5 left from the last review), 5 are fixed and 10 are still open. They are listed below as 9 entries: the accept-thread and close-window items are merged into bug 9. Other changes made along the way (received file not shown; Delete now removes the file from disk; the upload progress bar) are in the Fixed table. Plus 9 smaller improvements.
+**Status:** of the 15 bugs counted in the earlier passes (10 new, 5 left from the last review), 5 are fixed and 10 are still open. They are listed below as 9 entries: the accept-thread and close-window items are merged into bug 9. Since then (uncommitted): bug 3 is fixed (u32 packet numbers) and so is the client half of bug 1 (the sent file is closed). Other changes made along the way (received file not shown; Delete now removes the file from disk; the upload progress bar) are in the Fixed table. Plus 9 smaller improvements.
 
 ## What it does
 
@@ -22,8 +22,8 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
 |---|---|---|---|
 | 0x01-0x0F | client → server | 1 byte | Key: Up, Down, Left, Right, Enter, Key 1-5 (0x01-0x0A). 0x0B-0x0F (Key 6-0) are defined but have no button or label. |
 | 0x20 `FILE_INFO` | client → server | cmd, size (u32 BE), name (exactly 80 bytes, NUL-padded) = 85 bytes | Start an upload |
-| 0x21 `FILE_DATA_REQ` | server → client | cmd, packet no. (u16), packet size (u16) = 5 bytes | Ask for one block (1024 bytes) |
-| 0x22 `FILE_DATA_ACK` | client → server | cmd, packet no. (u16), length (u16), data = 5 + length bytes | One block |
+| 0x21 `FILE_DATA_REQ` | server → client | cmd, packet no. (u32 BE), packet size (u16 BE) = 7 bytes | Ask for one block (1024 bytes) |
+| 0x22 `FILE_DATA_ACK` | client → server | cmd, packet no. (u32 BE), length (u16 BE), data = 7 + length bytes | One block |
 | 0x23 `FILE_END` | client → server | 1 byte | Whole file sent |
 | 0x24 `FILE_CANCEL` | — | 1 byte | Defined, never sent or handled |
 
@@ -51,7 +51,7 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
 ## Open bugs
 
 1. **Files left open.**
-   - Client: the file is never closed after the last block, and each **Send** makes a new `FileTransfer` without closing the old one. On Windows the source file stays locked until the client exits.
+   - Client: *fixed (uncommitted)* - the file is closed when `FILE_END` is sent. Still open: a transfer abandoned midway (new **Send** or disconnect) leaves its file open until the old `FileTransfer` is garbage-collected.
    - Server: on disconnect (`server_app.py:206`) `file_transf` is dropped with the half-written file still open, and a second `FILE_INFO` during a transfer opens a new file without closing the first. Close the file in both cases (and maybe delete the partial file).
 
 2. **Transfer errors are not handled.**
@@ -61,7 +61,7 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
    - An empty (0-byte) file is never saved: the server opens the output file only when the first data block arrives, and a 0-byte upload goes straight to `FILE_END`. Found while testing the progress bar.
    - `_send_file_data` (`file_transfer.py:100`) leaves `data`/`datasize` unset if the file isn't open, and uses `self.file_info.get` without a None check, so an unexpected `DATA_REQ` raises `NameError`/`AttributeError`.
 
-3. **Files over 64 MiB fail.** The packet number is a u16 (`file_transfer.py:71`): at block 65536 `struct.pack('>H')` raises `struct.error` on the server and the transfer stops. Use a u32 or send a byte offset instead. The u32 size field also limits files to 4 GiB.
+3. ~~**Files over 64 MiB fail.**~~ Fixed (uncommitted), see the Fixed table. The u32 size field still limits files to 4 GiB.
 
 4. **The IP thread updates Tk widgets from a worker thread** (`server_app.py:378-379`). Tkinter isn't thread-safe; on some builds this raises `RuntimeError: main thread is not in main loop`, especially while the window closes. On exit, `ip_thrd.join()` (`server_app.py:394`) waits for the 10 s `sleep`, so the process takes up to 10 s to quit. Keep `get_ipaddress()` in the thread (it can take seconds on Linux) but pass the result with `root.after(0, …)`, and wait on a `threading.Event` with `wait(tmout)` instead of `sleep` so exit is immediate. (Also: the locals `ETH_IP`/`WIFI_IP` hide the class constants of the same name, and an interface without an address shows as an empty "ETH: ".)
 
@@ -87,6 +87,8 @@ Needs Pillow for the Fotos tabs. The test: `cd sock_test && python3 -m unittest 
 | Delete asked "Are you sure…?" before any image was shown, then did nothing | Check first, then ask | uncommitted | No dialog before an image is shown |
 | Delete removed the file only from the list, not from disk | `os.remove` after confirmation (the dialog names the file); an error is shown if it can't be deleted, a file already gone is just dropped from the list. `load_pil_image` now closes the image file, since an open file can't be deleted on Windows | uncommitted | File removed from disk and list, next file shown; "No" keeps it; no file handle left open after loading |
 | Progress bar not wired up | `FileTransfer.on_progress(sent, total)` fires on the client after each block and at the end; `client_win.on_progress` sets the bar (0-100) | uncommitted | Over loopback: 5000 bytes gives 20.5, 41.0, 61.4, 81.9, 100; 1-byte and 1024-byte files reach 100; an empty file shows 100 |
+| Files over 64 MiB failed: the u16 packet number made `struct.pack('>H')` raise at block 65536 | Packet number is a u32 in `DATA_REQ` and `DATA_ACK` (header 5 → 7 bytes, `FILE_HDR_LEN`); framing reads the length from the header's last 2 bytes | uncommitted | Block 70000 encodes, frames (followed by a key byte), decodes and is written at offset 70000×1024; 300 KB loopback transfer byte-identical |
+| Client left the sent file open (locked on Windows until the next Send) | `_close_file()` on `FILE_END`, and before reopening at block 0 | uncommitted | After `FILE_END` `fd` is None and the source file can be deleted |
 
 Also removed: the dead first copy of `load_next_image` in `server_app.py` (d3ab8da).
 
@@ -107,4 +109,4 @@ Also removed: the dead first copy of `load_next_image` in `server_app.py` (d3ab8
 1. Close files and handle transfer errors and cancel (bugs 1, 2), and save empty files.
 2. Thread-safe IP updates and a close-window handler (bugs 4, 9).
 3. Fix the test (bug 5) and commit it, and add a headless loopback transfer test (as used for this review) that compares the received file with the source.
-4. The rest: stale path (6), u32 packet numbers (3), and the smaller items.
+4. The rest: stale path (6) and the smaller items.

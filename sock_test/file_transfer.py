@@ -69,8 +69,8 @@ class FileTransfer:
     #server side: send file data request to the client
     def _send_file_data_request(self):
         if self.sock:
-            #construct a packed buffer consist of 1byte command + 2byte packet number (big-endian) + 2byte packet size (big-endian)
-            buffer = socketwork.CMD_FILE_DATA_REQ.to_bytes(1, 'big') + struct.pack('>H', self.packet_number) + struct.pack('>H', self.packet_size)
+            #construct a packed buffer consist of 1byte command + 4byte packet number (big-endian) + 2byte packet size (big-endian)
+            buffer = socketwork.CMD_FILE_DATA_REQ.to_bytes(1, 'big') + struct.pack('>IH', self.packet_number, self.packet_size)
             self.sock.sendall(buffer)
             print(f"Sent file data request: packet_number={self.packet_number}, packet_size={self.packet_size}")
 
@@ -80,16 +80,16 @@ class FileTransfer:
         if data[0] != socketwork.CMD_FILE_DATA_REQ:
             print("Invalid file data request command")
             return
-        if len(data) < 5:
+        if len(data) < socketwork.FILE_HDR_LEN:
             print("Invalid file data request received")
             return
-        self.packet_number = struct.unpack('>H', data[1:3])[0]
-        self.packet_size = struct.unpack('>H', data[3:5])[0]
+        self.packet_number, self.packet_size = struct.unpack('>IH', data[1:socketwork.FILE_HDR_LEN])
         print(f"Received file data request: packet_number={self.packet_number}, packet_size={self.packet_size}")        
         if self.packet_number==0:
             #open file
             if self.file_info:
                 file_path = os.path.join(self.path, self.file_info.get("name"))
+                self._close_file()      #a restarted transfer - don't leak the old handle
                 try:
                     self.fd = open(file_path, "rb")
                 except Exception as e:
@@ -112,16 +112,27 @@ class FileTransfer:
                 print(f"Failed to read file data: {e}")
                 return
         if self.sock:
-            #construct a packed buffer consist of 1byte command + 2byte packet number (big-endian) + 2byte packet size (big-endian) + file data (padded to datasize)
-            buffer = socketwork.CMD_FILE_DATA_ACK.to_bytes(1, 'big') + struct.pack('>H', self.packet_number) + struct.pack('>H', datasize) + data.ljust(datasize, b'\0')
+            #construct a packed buffer consist of 1byte command + 4byte packet number (big-endian) + 2byte packet size (big-endian) + file data (padded to datasize)
+            buffer = socketwork.CMD_FILE_DATA_ACK.to_bytes(1, 'big') + struct.pack('>IH', self.packet_number, datasize) + data.ljust(datasize, b'\0')
             self.sock.sendall(buffer)
             print(f"Sent file data: packet_number={self.packet_number}, packet_size={datasize}")
             if self.on_progress:
                 self.on_progress(self.packet_number * self.packet_size + datasize, self.file_info.get("size", 0))
 
 
+    def _close_file(self):
+        if self.fd:
+            try:
+                self.fd.close()
+            except OSError as e:
+                print(f"Failed to close file: {e}")
+            self.fd = None
+
+
     #client side: send end of file
     def _send_file_end(self):
+        #all data sent - close the file so it isn't left locked (Windows) until the next Send
+        self._close_file()
         if self.sock:
             buffer = socketwork.CMD_FILE_END.to_bytes(1, 'big')
             self.sock.sendall(buffer)
@@ -156,12 +167,12 @@ class FileTransfer:
         if data[0] != socketwork.CMD_FILE_DATA_ACK:
             print("Invalid file data command")
             return
-        if len(data) < 5:
+        hdr = socketwork.FILE_HDR_LEN
+        if len(data) < hdr:
             print("Invalid file data received")
             return
-        self.packet_number = struct.unpack('>H', data[1:3])[0]
-        datasize = struct.unpack('>H', data[3:5])[0]
-        file_data = data[5:5+datasize]
+        self.packet_number, datasize = struct.unpack('>IH', data[1:hdr])
+        file_data = data[hdr:hdr+datasize]
         print(f"Received file data: packet_number={self.packet_number}, packet_size={datasize}")
         if self.packet_number==0:
             self._open_file_for_writing()

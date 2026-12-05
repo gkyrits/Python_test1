@@ -29,7 +29,7 @@ RX_BUFF_SIZE = 1050
 #message sizes (see file_transfer.py for the layouts)
 FILE_NAME_LEN = 80
 FILE_INFO_LEN = 1 + 4 + FILE_NAME_LEN    #cmd + size + name
-FILE_HDR_LEN = 1 + 2 + 2                 #cmd + packet number + packet size/length
+FILE_HDR_LEN = 1 + 4 + 2                 #cmd + packet number (4 bytes) + packet size/length (2 bytes)
 
 
 def _message_length(buf):
@@ -45,7 +45,8 @@ def _message_length(buf):
     if cmd == CMD_FILE_DATA_ACK:
         if len(buf) < FILE_HDR_LEN:
             return 0
-        return FILE_HDR_LEN + int.from_bytes(buf[3:5], 'big')
+        #data length is the last 2 bytes of the header
+        return FILE_HDR_LEN + int.from_bytes(buf[FILE_HDR_LEN-2:FILE_HDR_LEN], 'big')
     return None
 
 
