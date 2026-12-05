@@ -24,7 +24,7 @@ CMD_FILE_DATA_ACK = CMD_FILE_INFO + 2
 CMD_FILE_END = CMD_FILE_INFO + 3
 CMD_FILE_CANCEL = CMD_FILE_INFO + 4
 
-RX_BUFF_SIZE = 1050
+RX_BUFF_SIZE = 9216
 
 #message sizes (see file_transfer.py for the layouts)
 FILE_NAME_LEN = 80

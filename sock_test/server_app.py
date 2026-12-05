@@ -1,5 +1,6 @@
 
 import os
+import json
 import time as tm
 import threading as thrd
 import tkinter as tk
@@ -19,6 +20,9 @@ class server_win:
     ETH_IP = '192.168.1.1'
     WIFI_IP = '192.168.1.2'
     OPT_FILE = "server.opt"
+    #file transfer block sizes offered in the Packet drop-down
+    #(socketwork.RX_BUFF_SIZE should be at least 7 + the largest for one recv per block)
+    PACKET_SIZES = (1024, 2048, 4096, 8192)
     KEY_TIME = 300
     STATUS_DISABLED = "Disabled"
     STATUS_CONNECTED = "Connected"
@@ -33,6 +37,8 @@ class server_win:
         self.root = tk.Tk()        
         self.portStr = tk.StringVar(value=str(self.PORT))
         self.pathStr = tk.StringVar(value="No path")
+        default_packet = ft.FileTransfer.PACKET_SIZE if ft.FileTransfer.PACKET_SIZE in self.PACKET_SIZES else self.PACKET_SIZES[0]
+        self.packetStr = tk.StringVar(value=str(default_packet))
         self.root.title(self.APP_TITLE)
         self.root.geometry("350x500+20+50")
         self.root.configure(bg="#fffecb")
@@ -51,9 +57,17 @@ class server_win:
         self.wifi_ipaddr = tk.Label(ipfrm, text="WIFI: "+self.WIFI_IP, width=15, anchor=tk.W)
         self.wifi_ipaddr.pack(side=tk.TOP, padx=5, pady=0)
         ipfrm.pack(side=tk.LEFT, padx=5, pady=5)
-        tk.Label(topfrm, text="Port:").pack(side=tk.LEFT, padx=5, pady=5)
-        self.port_entry = tk.Entry(topfrm, textvariable=self.portStr, width=5)
-        self.port_entry.pack(side=tk.LEFT, padx=5, pady=5)      
+        #port entry with the packet size drop-down under it
+        portfrm = tk.Frame(topfrm)
+        tk.Label(portfrm, text="Port:").grid(row=0, column=0, sticky=tk.W, padx=(0, 5))
+        self.port_entry = tk.Entry(portfrm, textvariable=self.portStr, width=5)
+        self.port_entry.grid(row=0, column=1, sticky=tk.W, pady=(0, 2))
+        tk.Label(portfrm, text="Packet:").grid(row=1, column=0, sticky=tk.W, padx=(0, 5))
+        self.packet_combo = ttk.Combobox(portfrm, textvariable=self.packetStr, width=5, state="readonly",
+                                         values=[str(v) for v in self.PACKET_SIZES])
+        self.packet_combo.grid(row=1, column=1, sticky=tk.W)
+        self.packet_combo.bind("<<ComboboxSelected>>", self.packet_size_changed)
+        portfrm.pack(side=tk.LEFT, padx=5, pady=5)
         topfrm.pack(side=tk.TOP, fill=tk.X, padx=5, pady=0)
         #middle frame for Notebook
         midfrm = tk.Frame(self.root, relief=tk.GROOVE, borderwidth=2)
@@ -74,7 +88,7 @@ class server_win:
         #so this keeps botfrm's height fixed and only the notebook resizes
         botfrm.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5, before=midfrm)
         #load options from file
-        self.load_saved_path()
+        self.load_options()
         self.sockw = socketwork.ServerSock()
         #socket callback runs on a worker thread - marshal to the Tk main thread
         self.sockw.on_key_received = lambda key_code: self.root.after(0, self.on_key_received, key_code)
@@ -303,28 +317,61 @@ class server_win:
         if file_path:
             self.pathStr.set(file_path)
             self.update_path_info()
-            #save path to file OPT_FILE in application directory
-            try:
-                app_dir = os.path.dirname(os.path.abspath(__file__))
-                opt_file_path = os.path.join(app_dir, self.OPT_FILE)
-                with open(opt_file_path, "w") as f:
-                    f.write(file_path)
-            except Exception as e:
-                print(f"Error saving path to {opt_file_path}: {e}")
+            self.save_options()
 
 
-    def load_saved_path(self):
+    def packet_size_changed(self, event=None):
+        size = int(self.packetStr.get())
+        #new FileTransfer objects use it, and the current one from its next file
+        #(not mid-file: the server writes each block at packet_number * packet_size)
+        ft.FileTransfer.PACKET_SIZE = size
+        print(f"Packet size set to {size}")
+        self.save_options()
+
+
+    def _opt_file_path(self):
+        #OPT_FILE lives in the application directory
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), self.OPT_FILE)
+
+
+    def save_options(self):
+        #JSON: {"path": "...", "packet_size": 1024}
+        options = {"packet_size": int(self.packetStr.get())}
+        if os.path.isdir(self.pathStr.get()):
+            options["path"] = self.pathStr.get()
+        opt_file_path = self._opt_file_path()
         try:
-            app_dir = os.path.dirname(os.path.abspath(__file__))
-            opt_file_path = os.path.join(app_dir, self.OPT_FILE)
-            if os.path.exists(opt_file_path):
-                with open(opt_file_path, "r") as f:
-                    file_path = f.read().strip()
-                    if os.path.isdir(file_path):
-                        self.pathStr.set(file_path)
-                        self.update_path_info()
+            with open(opt_file_path, "w") as f:
+                json.dump(options, f, indent=2)
         except Exception as e:
-            print(f"Error loading path from {opt_file_path}: {e}")
+            print(f"Error saving options to {opt_file_path}: {e}")
+
+
+    def load_options(self):
+        opt_file_path = self._opt_file_path()
+        try:
+            with open(opt_file_path, "r") as f:
+                text = f.read().strip()
+        except FileNotFoundError:
+            return
+        except Exception as e:
+            print(f"Error loading options from {opt_file_path}: {e}")
+            return
+        try:
+            options = json.loads(text)
+            if not isinstance(options, dict):
+                raise ValueError("not a JSON object")
+        except ValueError:
+            #older versions saved only the path as plain text
+            options = {"path": text}
+        file_path = options.get("path", "")
+        if isinstance(file_path, str) and os.path.isdir(file_path):
+            self.pathStr.set(file_path)
+            self.update_path_info()
+        packet_size = options.get("packet_size")
+        if packet_size in self.PACKET_SIZES:
+            self.packetStr.set(str(packet_size))
+        ft.FileTransfer.PACKET_SIZE = int(self.packetStr.get())
 
 
     def load_next_image(self):

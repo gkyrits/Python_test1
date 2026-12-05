@@ -4,7 +4,7 @@ import socketwork
 
 
 class FileTransfer:
-    PACKET_SIZE = 1024
+    PACKET_SIZE = 8192
 
     def __init__(self,sockw,path=""):
         self.sock = sockw
@@ -63,6 +63,9 @@ class FileTransfer:
         self.file_info = {"name": fname, "size": fsize}
         print(f"Received file info: {self.file_info}")
         self.packet_number = 0
+        #take the current PACKET_SIZE (it can be changed between files); it stays fixed
+        #for the whole file, since each block is written at packet_number * packet_size
+        self.packet_size = self.PACKET_SIZE
         self._send_file_data_request()
 
 
