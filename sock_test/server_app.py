@@ -1,5 +1,6 @@
 
 import os
+import sys
 import json
 import time as tm
 import threading as thrd
@@ -12,6 +13,13 @@ import PIL.ImageTk as ImageTk
 import socketwork
 import win_ipaddr as ipaddr
 import file_transfer as ft
+#video playback needs the VLC program installed (64-bit on Windows, to match 64-bit
+#Python) plus python-vlc: "pip install python-vlc", on Raspberry Pi OS "sudo apt install vlc python3-vlc"
+try:
+    import vlc
+except Exception as e:      #ImportError, or OSError when libvlc itself is missing
+    print(f"Video playback disabled: {e}")
+    vlc = None
 
 
 class server_win:
@@ -24,6 +32,8 @@ class server_win:
     #(socketwork.RX_BUFF_SIZE should be at least 7 + the largest for one recv per block)
     PACKET_SIZES = (1024, 2048, 4096, 8192)
     KEY_TIME = 300
+    #files shown with VLC instead of PIL (Raspberry Pi 3: H.264 up to 1080p is hardware decoded)
+    VIDEO_EXTS = ('.mp4', '.m4v', '.mkv', '.avi', '.mov', '.webm', '.mpg', '.mpeg', '.3gp', '.wmv')
     STATUS_DISABLED = "Disabled"
     STATUS_CONNECTED = "Connected"
     STATUS_DISCONNECTED = "Disconnected"
@@ -33,6 +43,10 @@ class server_win:
         self.file_transf = None
         self.path_files = []
         self.file_idx = -1
+        #VLC player, created on the first video
+        self.vlc_inst = None
+        self.player = None
+        self.video_playing = False      #the video frame is shown instead of the canvas
         #initialize Form
         self.root = tk.Tk()        
         self.portStr = tk.StringVar(value=str(self.PORT))
@@ -87,6 +101,8 @@ class server_win:
         #pack before midfrm: the packer shrinks the last-packed widget first,
         #so this keeps botfrm's height fixed and only the notebook resizes
         botfrm.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5, before=midfrm)
+        #stop video playback before the window closes
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         #load options from file
         self.load_options()
         self.sockw = socketwork.ServerSock()
@@ -149,6 +165,9 @@ class server_win:
         btnFrm = tk.Frame(infoFrm)        
         tk.Button(btnFrm, text="Next", height=1, width=8, command=self.load_next_image).pack(side=tk.LEFT, padx=(0,5), pady=2)
         tk.Button(btnFrm, text="Delete", height=1, width=8, command=self.delete_current_image).pack(side=tk.LEFT, padx=(0,5), pady=2)
+        #pause/resume for videos, disabled for pictures
+        self.pause_btn = tk.Button(btnFrm, text="Pause", height=1, width=8, command=self.pause_video, state=tk.DISABLED)
+        self.pause_btn.pack(side=tk.LEFT, padx=(0,5), pady=2)
         self.files_lbl = tk.Label(btnFrm, text="No file selected")
         self.files_lbl.pack(side=tk.LEFT, padx=2)
         btnFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2))
@@ -159,6 +178,8 @@ class server_win:
         self.path_entry = tk.Entry(pathFrm, textvariable=self.pathStr, width=50)
         self.path_entry.pack(side=tk.LEFT, padx=2)
         pathFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2))
+        #VLC draws into this frame's window; it takes the canvas's place while a video plays
+        self.video_frm = tk.Frame(frm, bg="black")
         frm.pack(fill=tk.BOTH, expand=True)
         self.canvas.bind("<Configure>", self.canvas_resize)
         return tab2
@@ -276,12 +297,15 @@ class server_win:
         #confirm deletion
         if not messagebox.askyesno("Confirm Delete", f"Delete {file_name} from disk?"):
             return
+        #VLC keeps a playing video open, and an open file can't be deleted on Windows
+        self.stop_video()
         try:
             os.remove(file_path)
         except FileNotFoundError:
             pass    #already gone - just drop it from the list
         except OSError as e:
             messagebox.showerror("Delete error", f"Can't delete {file_name}:\n{e}")
+            self.show_image(self.file_idx)      #show (and replay) it again
             return
         del self.path_files[self.file_idx]
         if self.file_idx >= len(self.path_files):
@@ -297,6 +321,8 @@ class server_win:
 
 
     def update_path_info(self):
+        #the list is rebuilt and nothing is shown - stop a playing video
+        self.stop_video()
         #count the files in path
         try:
             path = self.pathStr.get()
@@ -387,6 +413,12 @@ class server_win:
         self.files_lbl.config(text=f"{self.file_idx + 1} of {len(self.path_files)} files")
         self.file_name = os.path.join(self.pathStr.get(), self.path_files[self.file_idx])
         self.get_file_info(self.file_name)
+        is_video = self.is_video(self.file_name)
+        #from video to video keep the video frame up (no flash of the canvas)
+        self.stop_video(show_canvas=not is_video)
+        if is_video:
+            self.play_video(self.file_name)
+            return
         self.canvas.delete("all")
         img = self.load_pil_image(self.file_name)
         if img is None:
@@ -399,7 +431,112 @@ class server_win:
 
     def canvas_resize(self, event):
         print(f"Canvas resized to {event.width}x{event.height}")
+        #redraw the picture at the new size. Not before a file is shown (file_idx -1 would
+        #show the last file), and not for a video (VLC scales it, and redrawing would restart it)
+        if self.file_idx < 0 or self.video_playing or self.is_video(self.file_name):
+            return
         self.show_image(self.file_idx)
+
+
+    #----------------------------------------------------
+    # video playback (python-vlc)
+    #----------------------------------------------------
+    def is_video(self, file_name):
+        return file_name.lower().endswith(self.VIDEO_EXTS)
+
+
+    def _canvas_message(self, text):
+        self.canvas.delete("all")
+        self.canvas.create_text(10, 10, anchor=tk.NW, text=text)
+
+
+    def _create_player(self):
+        #one VLC instance and player for the app, made on the first video
+        if vlc is None:
+            return False
+        if self.player is None:
+            #--no-xlib: on Linux VLC must not use Xlib threads alongside Tk
+            args = ["--no-xlib"] if sys.platform.startswith("linux") else []
+            self.vlc_inst = vlc.Instance(*args)
+            if self.vlc_inst is None:      #libvlc found but failed to start
+                return False
+            self.player = self.vlc_inst.media_player_new()
+            #VLC events run on VLC's own threads - pass them to the Tk thread
+            ev = self.player.event_manager()
+            ev.event_attach(vlc.EventType.MediaPlayerEndReached, lambda e: self.root.after(0, self.video_ended))
+            ev.event_attach(vlc.EventType.MediaPlayerEncounteredError, lambda e: self.root.after(0, self.video_error))
+        return True
+
+
+    def play_video(self, path):
+        if not self._create_player():
+            self._canvas_message("Video playback needs VLC and python-vlc")
+            return
+        #show the video frame where the canvas was
+        self.canvas.pack_forget()
+        self.video_frm.pack(fill=tk.BOTH, expand=True)
+        self.video_playing = True
+        #the frame needs a real window before VLC can draw into it
+        self.root.update_idletasks()
+        wid = self.video_frm.winfo_id()
+        if sys.platform == "win32":
+            self.player.set_hwnd(wid)
+        else:
+            self.player.set_xwindow(wid)       #X11 (Raspberry Pi 3, Ubuntu on Xorg)
+        self.player.set_media(self.vlc_inst.media_new(path))
+        self.player.play()
+        self.pause_btn.config(state=tk.NORMAL, text="Pause")
+
+
+    def pause_video(self):
+        if self.player is None or not self.video_playing:
+            return
+        state = self.player.get_state()
+        if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error):
+            #play again from the start
+            self.player.stop()
+            self.player.play()
+            self.pause_btn.config(text="Pause")
+        elif state == vlc.State.Paused:
+            self.player.set_pause(0)
+            self.pause_btn.config(text="Pause")
+        else:
+            self.player.set_pause(1)
+            self.pause_btn.config(text="Play")
+
+
+    def stop_video(self, show_canvas=True):
+        #stop() also closes the file, so it can then be deleted on Windows
+        if self.player is not None:
+            self.player.stop()
+        if self.video_playing:
+            self.video_frm.pack_forget()
+            self.video_playing = False
+        if show_canvas and not self.canvas.winfo_manager():
+            self.canvas.pack(fill=tk.BOTH, expand=True)
+        self.pause_btn.config(state=tk.DISABLED, text="Pause")
+
+
+    def video_ended(self):
+        #keep the video frame; the button plays it again
+        if self.video_playing:
+            self.pause_btn.config(text="Play")
+
+
+    def video_error(self):
+        if self.video_playing:
+            self.stop_video()
+            self._canvas_message("Can't play this video")
+
+
+    def on_close(self):
+        #stop VLC before Tk destroys the window it draws into
+        self.stop_video()
+        if self.player is not None:
+            self.player.release()
+            self.vlc_inst.release()
+            self.player = self.vlc_inst = None
+        self.root.destroy()
 
 
     def start_stop_server(self):
