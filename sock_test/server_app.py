@@ -160,6 +160,7 @@ class server_win:
         self.path_entry.pack(side=tk.LEFT, padx=2)
         pathFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2))
         frm.pack(fill=tk.BOTH, expand=True)
+        self.canvas.bind("<Configure>", self.canvas_resize)
         return tab2
 
 
@@ -394,6 +395,11 @@ class server_win:
         global tkimg
         tkimg = ImageTk.PhotoImage(img)
         self.canvas.create_image(0, 0, anchor=tk.NW, image=tkimg)
+
+
+    def canvas_resize(self, event):
+        print(f"Canvas resized to {event.width}x{event.height}")
+        self.show_image(self.file_idx)
 
 
     def start_stop_server(self):

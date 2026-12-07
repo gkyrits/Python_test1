@@ -106,6 +106,7 @@ class client_win:
         self.progress = ttk.Progressbar(infoFrm, mode='determinate', maximum=100)
         self.progress.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=(0, 2))
         frm.pack(fill=tk.BOTH, expand=True)
+        self.canvas.bind("<Configure>", self.canvas_resize)
         return tab2
 
 
@@ -140,6 +141,16 @@ class client_win:
         except Exception as e:
             print(f"Error loading image: {e}")
             return None
+
+
+    def canvas_resize(self, event):
+        if hasattr(self, "file_name") and self.file_name:
+            img = self.load_pil_image(self.file_name)
+            if img:
+                global tkimg
+                tkimg = ImageTk.PhotoImage(img)
+                self.canvas.delete("all")
+                self.canvas.create_image(0, 0, anchor=tk.NW, image=tkimg)
 
 
     def get_file_info(self, file_name):
