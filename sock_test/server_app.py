@@ -230,6 +230,11 @@ class server_win:
     def on_key_received(self, key_code):
         print(f"Key received: {key_code}")
         if self.background:
+            if key_code == socketwork.CMD_KEY_6:
+                #remote exit: close the app (no key flashing on a destroyed window)
+                print("Exit command received")
+                self.on_close()
+                return
             self.background_key(key_code)
         elif self.fs_win is not None:
             #in full screen the remote keys replace the buttons
