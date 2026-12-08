@@ -47,6 +47,13 @@ class server_win:
         self.vlc_inst = None
         self.player = None
         self.video_playing = False      #the video frame is shown instead of the canvas
+        self.video_gen = 0              #counts play_video calls
+        #full screen window (None when closed). Pictures and videos are drawn on the
+        #current surface: disp_canvas / disp_video are the Fotos tab's widgets, or the
+        #full screen window's while it is open
+        self.fs_win = None
+        self.disp_canvas = None
+        self.disp_video = None
         #initialize Form
         self.root = tk.Tk()        
         self.portStr = tk.StringVar(value=str(self.PORT))
@@ -182,6 +189,12 @@ class server_win:
         self.video_frm = tk.Frame(frm, bg="black")
         frm.pack(fill=tk.BOTH, expand=True)
         self.canvas.bind("<Configure>", self.canvas_resize)
+        #double-click on the picture or the video opens the full screen window
+        self.canvas.bind('<Double-Button-1>',self.canvas_bouble_click)
+        self.video_frm.bind('<Double-Button-1>',self.canvas_bouble_click)
+        #draw on the tab until full screen is opened
+        self.disp_canvas = self.canvas
+        self.disp_video = self.video_frm
         return tab2
 
 
@@ -201,6 +214,14 @@ class server_win:
 
     def on_key_received(self, key_code):
         print(f"Key received: {key_code}")
+        #in full screen the remote keys replace the buttons
+        if self.fs_win is not None:
+            if key_code == socketwork.CMD_KEY_RIGHT:
+                self.load_next_image()          #"Next"
+            elif key_code == socketwork.CMD_KEY_ENTER:
+                self.pause_video()              #"Play/Pause"
+            elif key_code == socketwork.CMD_KEY_DOWN:
+                self.close_fullscreen()
         if key_code == socketwork.CMD_KEY_UP:
             self.up_key.config(bg="red")
             self.root.after(self.KEY_TIME, lambda: self.up_key.config(bg="gray90"))
@@ -271,10 +292,15 @@ class server_win:
 
 
     def load_pil_image(self, image_name):
+        width, height = self.disp_canvas.winfo_width(), self.disp_canvas.winfo_height()
         try:
             #"with" closes the file - an open file can't be deleted on Windows
             with Image.open(image_name) as img:
-                return img.resize((self.canvas.winfo_width(), self.canvas.winfo_height()), resample = Image.BILINEAR)
+                if self.fs_win is not None:
+                    #full screen: as large as fits, keeping the shape (black bars around)
+                    scale = min(width / img.width, height / img.height)
+                    width, height = max(1, round(img.width * scale)), max(1, round(img.height * scale))
+                return img.resize((width, height), resample = Image.BILINEAR)
         except Exception as e:
             print(f"Error loading image: {e}")
             return None
@@ -315,7 +341,7 @@ class server_win:
             self.show_image(self.file_idx)
         else:
             self.file_idx = -1
-            self.canvas.delete("all")
+            self.disp_canvas.delete("all")
             self.files_lbl.config(text="No file selected")
             self.image_label.config(text="No image")
 
@@ -408,7 +434,8 @@ class server_win:
         self.show_image((self.file_idx + 1) % len(self.path_files))
 
 
-    def show_image(self, idx):
+    def show_image(self, idx, video_pos=None):
+        #video_pos: (time ms, paused) to continue a video where it was (moving to/from full screen)
         self.file_idx = idx
         self.files_lbl.config(text=f"{self.file_idx + 1} of {len(self.path_files)} files")
         self.file_name = os.path.join(self.pathStr.get(), self.path_files[self.file_idx])
@@ -417,25 +444,88 @@ class server_win:
         #from video to video keep the video frame up (no flash of the canvas)
         self.stop_video(show_canvas=not is_video)
         if is_video:
-            self.play_video(self.file_name)
+            start_ms, paused = video_pos or (0, False)
+            self.play_video(self.file_name, start_ms, paused)
             return
-        self.canvas.delete("all")
+        self.disp_canvas.delete("all")
         img = self.load_pil_image(self.file_name)
         if img is None:
-            self.canvas.create_text(10, 10, anchor=tk.NW, text="No Supported Image File")
+            self._canvas_message("No Supported Image File")
             return
         global tkimg
         tkimg = ImageTk.PhotoImage(img)
-        self.canvas.create_image(0, 0, anchor=tk.NW, image=tkimg)
+        #centred: fills the tab canvas, or sits between black bars in full screen
+        self.disp_canvas.create_image(self.disp_canvas.winfo_width() // 2, self.disp_canvas.winfo_height() // 2,
+                                      anchor=tk.CENTER, image=tkimg)
 
 
     def canvas_resize(self, event):
         print(f"Canvas resized to {event.width}x{event.height}")
+        #only the canvas being shown on (the tab's one also resizes while full screen is open)
+        if event.widget is not self.disp_canvas:
+            return
         #redraw the picture at the new size. Not before a file is shown (file_idx -1 would
         #show the last file), and not for a video (VLC scales it, and redrawing would restart it)
         if self.file_idx < 0 or self.video_playing or self.is_video(self.file_name):
             return
         self.show_image(self.file_idx)
+
+
+    def canvas_bouble_click(self, event):
+        print(f"Canvas double-clicked at {event.x}, {event.y}")
+        self.open_fullscreen()
+
+
+    #----------------------------------------------------
+    # full screen window
+    #----------------------------------------------------
+    def open_fullscreen(self):
+        if self.fs_win is not None:
+            return
+        video_pos = self._video_position()
+        #stop on the tab (shows its canvas again), then draw on the new window
+        self.stop_video()
+        win = tk.Toplevel(self.root, bg="black")
+        #borderless and covering the whole screen
+        win.attributes("-fullscreen", True)
+        fs_canvas = tk.Canvas(win, bg="black", highlightthickness=0, borderwidth=0)
+        fs_canvas.pack(fill=tk.BOTH, expand=True)
+        fs_video = tk.Frame(win, bg="black")
+        for w in (win, fs_canvas, fs_video):
+            w.bind('<Double-Button-1>', lambda e: self.close_fullscreen())
+        win.bind('<Escape>', lambda e: self.close_fullscreen())
+        win.protocol("WM_DELETE_WINDOW", self.close_fullscreen)
+        fs_canvas.bind("<Configure>", self.canvas_resize)
+        self.fs_win = win
+        self.disp_canvas, self.disp_video = fs_canvas, fs_video
+        #real size before drawing (the picture is scaled to it)
+        win.update()
+        win.focus_force()
+        if self.file_idx >= 0:
+            self.show_image(self.file_idx, video_pos)
+
+
+    def close_fullscreen(self):
+        if self.fs_win is None:
+            return
+        video_pos = self._video_position()
+        #stop VLC before its window is destroyed
+        self.stop_video()
+        win, self.fs_win = self.fs_win, None
+        self.disp_canvas, self.disp_video = self.canvas, self.video_frm
+        win.destroy()
+        if self.file_idx >= 0:
+            self.show_image(self.file_idx, video_pos)
+
+
+    def _video_position(self):
+        #(time ms, paused) of the video being shown, or None
+        if self.player is None or not self.video_playing:
+            return None
+        state = self.player.get_state()
+        if state not in (vlc.State.Playing, vlc.State.Paused):
+            return None
+        return max(0, self.player.get_time()), state == vlc.State.Paused
 
 
     #----------------------------------------------------
@@ -446,8 +536,9 @@ class server_win:
 
 
     def _canvas_message(self, text):
-        self.canvas.delete("all")
-        self.canvas.create_text(10, 10, anchor=tk.NW, text=text)
+        self.disp_canvas.delete("all")
+        #white on the black full screen canvas
+        self.disp_canvas.create_text(10, 10, anchor=tk.NW, text=text, fill="white" if self.fs_win else "black")
 
 
     def _create_player(self):
@@ -461,6 +552,9 @@ class server_win:
             if self.vlc_inst is None:      #libvlc found but failed to start
                 return False
             self.player = self.vlc_inst.media_player_new()
+            #let mouse and keys go to Tk, not VLC (the double-click opens/closes full screen)
+            self.player.video_set_mouse_input(False)
+            self.player.video_set_key_input(False)
             #VLC events run on VLC's own threads - pass them to the Tk thread
             ev = self.player.event_manager()
             ev.event_attach(vlc.EventType.MediaPlayerEndReached, lambda e: self.root.after(0, self.video_ended))
@@ -468,24 +562,45 @@ class server_win:
         return True
 
 
-    def play_video(self, path):
+    def play_video(self, path, start_ms=0, paused=False):
         if not self._create_player():
             self._canvas_message("Video playback needs VLC and python-vlc")
             return
         #show the video frame where the canvas was
-        self.canvas.pack_forget()
-        self.video_frm.pack(fill=tk.BOTH, expand=True)
+        self.disp_canvas.pack_forget()
+        self.disp_video.pack(fill=tk.BOTH, expand=True)
         self.video_playing = True
         #the frame needs a real window before VLC can draw into it
         self.root.update_idletasks()
-        wid = self.video_frm.winfo_id()
+        wid = self.disp_video.winfo_id()
         if sys.platform == "win32":
             self.player.set_hwnd(wid)
         else:
             self.player.set_xwindow(wid)       #X11 (Raspberry Pi 3, Ubuntu on Xorg)
-        self.player.set_media(self.vlc_inst.media_new(path))
+        media = self.vlc_inst.media_new(path)
+        #continue where it was when moving to/from full screen
+        if start_ms > 0 and not paused:
+            media.add_option(f":start-time={start_ms / 1000:.3f}")
+        self.player.set_media(media)
         self.player.play()
-        self.pause_btn.config(state=tk.NORMAL, text="Pause")
+        self.video_gen += 1
+        if paused:
+            #VLC's ":start-paused" ignores ":start-time", and with ":start-time" get_time()
+            #reads 0 while paused - so once it plays, jump with set_time() and pause
+            self._pause_when_playing(self.video_gen, start_ms, 60)
+        self.pause_btn.config(state=tk.NORMAL, text="Play" if paused else "Pause")
+
+
+    def _pause_when_playing(self, gen, start_ms, tries):
+        #gen: give up if another video was started meanwhile
+        if gen != self.video_gen or not self.video_playing:
+            return
+        if self.player.get_state() == vlc.State.Playing:
+            if start_ms > 0:
+                self.player.set_time(start_ms)
+            self.player.set_pause(1)
+        elif tries > 0:
+            self.root.after(50, self._pause_when_playing, gen, start_ms, tries - 1)
 
 
     def pause_video(self):
@@ -510,10 +625,10 @@ class server_win:
         if self.player is not None:
             self.player.stop()
         if self.video_playing:
-            self.video_frm.pack_forget()
+            self.disp_video.pack_forget()
             self.video_playing = False
-        if show_canvas and not self.canvas.winfo_manager():
-            self.canvas.pack(fill=tk.BOTH, expand=True)
+        if show_canvas and not self.disp_canvas.winfo_manager():
+            self.disp_canvas.pack(fill=tk.BOTH, expand=True)
         self.pause_btn.config(state=tk.DISABLED, text="Pause")
 
 
@@ -532,6 +647,9 @@ class server_win:
     def on_close(self):
         #stop VLC before Tk destroys the window it draws into
         self.stop_video()
+        if self.fs_win is not None:
+            self.fs_win.destroy()
+            self.fs_win = None
         if self.player is not None:
             self.player.release()
             self.vlc_inst.release()
