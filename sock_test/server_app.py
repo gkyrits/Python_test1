@@ -2,6 +2,8 @@
 import os
 import sys
 import json
+import signal
+import argparse
 import time as tm
 import threading as thrd
 import tkinter as tk
@@ -38,8 +40,15 @@ class server_win:
     STATUS_CONNECTED = "Connected"
     STATUS_DISCONNECTED = "Disconnected"
     exit = False
+    #background mode: close the full screen window after this long without a command
+    FS_IDLE_MS = 5 * 60 * 1000
 
-    def __init__(self):
+    def __init__(self, port=None, background=False):
+        #port: TCP port from the command line (else PORT)
+        #background: no window - wait for TCP commands and show pictures/videos full screen
+        self.background = background
+        self.closing = False
+        self.fs_timer = None           #closes the full screen window after FS_IDLE_MS (background)
         self.file_transf = None
         self.path_files = []
         self.file_idx = -1
@@ -56,7 +65,7 @@ class server_win:
         self.disp_video = None
         #initialize Form
         self.root = tk.Tk()        
-        self.portStr = tk.StringVar(value=str(self.PORT))
+        self.portStr = tk.StringVar(value=str(port or self.PORT))
         self.pathStr = tk.StringVar(value="No path")
         default_packet = ft.FileTransfer.PACKET_SIZE if ft.FileTransfer.PACKET_SIZE in self.PACKET_SIZES else self.PACKET_SIZES[0]
         self.packetStr = tk.StringVar(value=str(default_packet))
@@ -119,6 +128,12 @@ class server_win:
         self.sockw.on_disconnect = lambda: self.root.after(0, self.on_disconnect)
         self.sockw.on_file_transfer = lambda data: self.root.after(0, self.on_file_transfer, data)
         self.sockw.on_error = lambda e: self.root.after(0, self.on_error, e)
+        if self.background:
+            #no server window; the full screen window still opens on command
+            self.root.withdraw()
+            if not os.path.isdir(self.pathStr.get()):
+                print("Warning: no valid Fotos folder - received files can't be saved. "
+                      f"Choose one with Path in the window once (it is kept in {self.OPT_FILE}).")
 
 
     def keys_tab(self):
@@ -214,10 +229,14 @@ class server_win:
 
     def on_key_received(self, key_code):
         print(f"Key received: {key_code}")
-        #in full screen the remote keys replace the buttons
-        if self.fs_win is not None:
+        if self.background:
+            self.background_key(key_code)
+        elif self.fs_win is not None:
+            #in full screen the remote keys replace the buttons
             if key_code == socketwork.CMD_KEY_RIGHT:
                 self.load_next_image()          #"Next"
+            elif key_code == socketwork.CMD_KEY_LEFT:
+                self.load_prev_image()          #previous
             elif key_code == socketwork.CMD_KEY_ENTER:
                 self.pause_video()              #"Play/Pause"
             elif key_code == socketwork.CMD_KEY_DOWN:
@@ -287,7 +306,15 @@ class server_win:
         #show the received file - look it up by name, os.listdir() order is arbitrary
         name = os.path.basename(file_info.get("path", file_info["name"]))
         if name in self.path_files:
-            self.show_image(self.path_files.index(name))
+            idx = self.path_files.index(name)
+            if self.background and self.fs_win is None:
+                #background: open full screen with the new file
+                self.file_idx = idx
+                self.open_fullscreen()
+            else:
+                self.show_image(idx)
+            if self.background:
+                self.restart_fs_timer()
         
 
 
@@ -434,6 +461,16 @@ class server_win:
         self.show_image((self.file_idx + 1) % len(self.path_files))
 
 
+    def load_prev_image(self):
+        if not self.path_files:
+            return
+        #before the first image is shown, "previous" is the last file
+        if self.file_idx < 0:
+            self.show_image(len(self.path_files) - 1)
+        else:
+            self.show_image((self.file_idx - 1) % len(self.path_files))
+
+
     def show_image(self, idx, video_pos=None):
         #video_pos: (time ms, paused) to continue a video where it was (moving to/from full screen)
         self.file_idx = idx
@@ -503,19 +540,65 @@ class server_win:
         win.focus_force()
         if self.file_idx >= 0:
             self.show_image(self.file_idx, video_pos)
+        self.restart_fs_timer()
 
 
     def close_fullscreen(self):
         if self.fs_win is None:
             return
+        self._cancel_fs_timer()
         video_pos = self._video_position()
         #stop VLC before its window is destroyed
         self.stop_video()
         win, self.fs_win = self.fs_win, None
         self.disp_canvas, self.disp_video = self.canvas, self.video_frm
         win.destroy()
-        if self.file_idx >= 0:
+        #back on the tab - unless there is no window (background): then just wait
+        if self.file_idx >= 0 and not self.background:
             self.show_image(self.file_idx, video_pos)
+
+
+    #----------------------------------------------------
+    # background mode (-start -back): TCP keys drive the full screen window
+    #----------------------------------------------------
+    def background_key(self, key_code):
+        if key_code == socketwork.CMD_KEY_UP:
+            #open full screen with the current file, or the first one
+            if self.fs_win is None:
+                self.open_fullscreen()
+                if self.file_idx < 0:
+                    self.load_next_image()
+        elif self.fs_win is None:
+            return              #the other keys work only in full screen
+        elif key_code == socketwork.CMD_KEY_RIGHT:
+            self.load_next_image()
+        elif key_code == socketwork.CMD_KEY_LEFT:
+            self.load_prev_image()
+        elif key_code == socketwork.CMD_KEY_ENTER:
+            self.pause_video()
+        elif key_code == socketwork.CMD_KEY_DOWN:
+            self.close_fullscreen()
+            return
+        self.restart_fs_timer()
+
+
+    def restart_fs_timer(self):
+        #background: close full screen FS_IDLE_MS after the last command
+        self._cancel_fs_timer()
+        if self.background and self.fs_win is not None:
+            self.fs_timer = self.root.after(self.FS_IDLE_MS, self._fs_idle)
+
+
+    def _cancel_fs_timer(self):
+        if self.fs_timer is not None:
+            self.root.after_cancel(self.fs_timer)
+            self.fs_timer = None
+
+
+    def _fs_idle(self):
+        self.fs_timer = None
+        print(f"No command for {self.FS_IDLE_MS // 60000} min - closing full screen")
+        self.close_fullscreen()
 
 
     def _video_position(self):
@@ -645,7 +728,12 @@ class server_win:
 
 
     def on_close(self):
+        #only once (window close and Ctrl+C/kill can both get here)
+        if self.closing:
+            return
+        self.closing = True
         #stop VLC before Tk destroys the window it draws into
+        self._cancel_fs_timer()
         self.stop_video()
         if self.fs_win is not None:
             self.fs_win.destroy()
@@ -661,12 +749,12 @@ class server_win:
         if not self.sockw.started():
             port = socketwork.parse_port(self.portStr.get())
             if port is None:
-                messagebox.showerror("Server error", "Port must be a number from 1 to 65535")
+                self.show_error("Server error", "Port must be a number from 1 to 65535")
                 return
             try:
                 self.sockw.start(port)
             except OSError as e:
-                messagebox.showerror("Server error", str(e))
+                self.show_error("Server error", str(e))
                 return
             self.connect_btn.config(text="Stop")
             self.set_status(self.STATUS_DISCONNECTED, "0")
@@ -675,6 +763,14 @@ class server_win:
             self.connect_btn.config(text="Start")
             self.set_status(self.STATUS_DISABLED, "0")
 
+
+
+    def show_error(self, title, text):
+        #no message boxes without a window
+        if self.background:
+            print(f"{title}: {text}")
+        else:
+            messagebox.showerror(title, text)
 
 
     def ipaddr_thread(self, tmout):
@@ -694,14 +790,51 @@ class server_win:
             self.wifi_ipaddr.config(text="WIFI: "+WIFI_IP)
             tm.sleep(tmout)
         
-    def run(self):       
+    def run(self):
+        #Ctrl+C or "kill" (no window to close in background mode): close cleanly
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda s, f: self.root.after(0, self.on_close))
+        #Python runs signal handlers only between its own statements - wake it up regularly
+        def tick():
+            self.root.after(500, tick)
+        tick()
         self.root.mainloop()
+
+
+def port_arg(text):
+    port = socketwork.parse_port(text)
+    if port is None:
+        raise argparse.ArgumentTypeError("must be a number from 1 to 65535")
+    return port
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="sock_test server: keys, picture/video upload and display")
+    parser.add_argument("-start", action="store_true", help="start the TCP server at once")
+    parser.add_argument("-port", type=port_arg, help=f"TCP port (default {server_win.PORT})")
+    parser.add_argument("-back", action="store_true",
+                        help="with -start: no window, wait for TCP commands "
+                             "(UP open full screen, RIGHT/LEFT next/previous, ENTER play/pause, DOWN close)")
+    return parser.parse_args(argv)
 
 
 #main function
 if __name__ == '__main__':
+    args = parse_args()
+    #-back only together with -start (without a server there would be no way to control it)
+    if args.back and not args.start:
+        print("-back ignored: it needs -start")
+    background = args.back and args.start
     #open Gui
-    mainWin=server_win()
+    mainWin=server_win(port=args.port, background=background)
+    if args.start:
+        mainWin.start_stop_server()
+        if background and not mainWin.sockw.started():
+            #nothing to wait for
+            mainWin.on_close()
+            sys.exit(1)
+        if background:
+            print(f"Running in background, waiting for TCP commands on port {mainWin.portStr.get()}")
     ip_thrd=thrd.Thread(target=mainWin.ipaddr_thread, args=(10,), daemon=True)
     ip_thrd.start()         
     mainWin.run()
