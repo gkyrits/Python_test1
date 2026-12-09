@@ -46,6 +46,8 @@ class server_win:
     SLIDE_MS = 15 * 1000
     #slide show: a video that can't be played shows its error message this long
     SLIDE_ERROR_MS = 3 * 1000
+    #full screen: raise the window again this often, over windows other apps open or raise
+    FS_RAISE_MS = 1000
 
     def __init__(self, port=None, background=False):
         #port: TCP port from the command line (else PORT)
@@ -53,6 +55,7 @@ class server_win:
         self.background = background
         self.closing = False
         self.fs_timer = None           #closes the full screen window after FS_IDLE_MS (background)
+        self.fs_raise = None           #keeps the full screen window on top (FS_RAISE_MS)
         #slide show (background, CMD_KEY_2): every file in turn, then close full screen
         self.slideshow = False
         self.slide_timer = None        #moves to the next picture after SLIDE_MS
@@ -538,8 +541,16 @@ class server_win:
         #stop on the tab (shows its canvas again), then draw on the new window
         self.stop_video()
         win = tk.Toplevel(self.root, bg="black")
-        #borderless and covering the whole screen
-        win.attributes("-fullscreen", True)
+        #borderless, covering the whole screen and over every other window
+        if sys.platform.startswith("linux"):
+            #X11 (Raspberry Pi 3): frameless "override-redirect" windows - like the ones other
+            #full screen apps use (raspi_play) - are not stacked by the window manager and
+            #stay over a WM full screen window. So be one too: then the last raised is on top
+            win.overrideredirect(True)
+            win.geometry(f"{win.winfo_screenwidth()}x{win.winfo_screenheight()}+0+0")
+        else:
+            win.attributes("-fullscreen", True)
+            win.attributes("-topmost", True)
         fs_canvas = tk.Canvas(win, bg="black", highlightthickness=0, borderwidth=0)
         fs_canvas.pack(fill=tk.BOTH, expand=True)
         fs_video = tk.Frame(win, bg="black")
@@ -553,15 +564,45 @@ class server_win:
         #real size before drawing (the picture is scaled to it)
         win.update()
         win.focus_force()
+        self._keep_on_top()
         if self.file_idx >= 0:
             self.show_image(self.file_idx, video_pos)
         self.restart_fs_timer()
+
+
+    def _keep_on_top(self):
+        #raise now and every FS_RAISE_MS while full screen is open
+        self.fs_raise = None
+        if self.fs_win is None:
+            return
+        if sys.platform == "win32":
+            #Tk's lift() doesn't move a window above another app's topmost window -
+            #put it at the top of the topmost windows (no move, size or focus change)
+            import ctypes
+            from ctypes import wintypes
+            HWND_TOPMOST, SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = -1, 0x1, 0x2, 0x10
+            set_pos = ctypes.windll.user32.SetWindowPos
+            #handles are 64-bit: without argtypes HWND_TOPMOST (-1) is passed as a bad handle
+            set_pos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+            set_pos(int(self.fs_win.wm_frame(), 16), HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+        else:
+            self.fs_win.lift()
+        self.fs_raise = self.root.after(self.FS_RAISE_MS, self._keep_on_top)
+
+
+    def _cancel_keep_on_top(self):
+        if self.fs_raise is not None:
+            self.root.after_cancel(self.fs_raise)
+            self.fs_raise = None
 
 
     def close_fullscreen(self):
         if self.fs_win is None:
             return
         self._cancel_fs_timer()
+        self._cancel_keep_on_top()
         self.stop_slideshow()
         video_pos = self._video_position()
         #stop VLC before its window is destroyed
@@ -850,6 +891,7 @@ class server_win:
         self.closing = True
         #stop VLC before Tk destroys the window it draws into
         self._cancel_fs_timer()
+        self._cancel_keep_on_top()
         self.stop_slideshow()
         self.stop_video()
         if self.fs_win is not None:

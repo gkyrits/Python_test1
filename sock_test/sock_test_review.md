@@ -16,7 +16,7 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
   - **Fotos tab:** **Path** picks a folder (saved to `server.opt`). **Next** shows the next file. **Delete** asks for confirmation and deletes it from disk. **Pause/Play** controls a video.
     - Pictures are drawn with Pillow. Videos are played with python-vlc inside the tab (VLC must be installed).
     - Files the client uploads are saved into this folder and shown when complete.
-  - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. A double-click or Escape closes it. While it is open, the TCP keys Right/Left/Enter/Down act as next / previous / play-pause / close.
+  - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. While it is open, the TCP keys Right/Left/Enter/Down act as next / previous / play-pause / close.
   - **Command line:** `-start` starts the server at once. `-port <port>` sets the port; it isn't saved. `-back` (only with `-start`) runs without the window, and TCP keys drive the full screen view and a slide show (see Protocol). Ctrl+C and SIGTERM close the app cleanly.
 - **Client (`client_app.py`):** server IP and port, **Connect**.
   - **Keys tab:** buttons that send one key code per click (Up/Down/Left/Right/Center, Key 1-5).
@@ -155,7 +155,7 @@ Earlier review items now done:
 - Each block prints three or four console lines and goes through `root.after`. For large files the printing dominates, and in background mode it fills any log. Gate the prints behind a debug flag (or `-v`).
 - `.gitignore` doesn't list `__pycache__/`, so it shows as untracked. `file_transfer_protocol.md` is untracked too.
 - `win_ipaddr.py` looks correct (its ctypes layouts match the Windows headers). Only the name is misleading; `netinfo.py` would fit better.
-- A Toplevel of the withdrawn root opens fine on Windows. Background mode hasn't been tried on the Raspberry Pi yet (X11, no window manager focus for Escape).
+- A Toplevel of the withdrawn root opens fine on Windows. The frameless full screen window on Linux gets no keyboard focus from the window manager, so Escape may not work there (double-click and the TCP keys do). Staying on top of raspi_play is tested on Windows only.
 
 ## Suggested order
 
