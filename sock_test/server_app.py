@@ -42,6 +42,10 @@ class server_win:
     exit = False
     #background mode: close the full screen window after this long without a command
     FS_IDLE_MS = 5 * 60 * 1000
+    #slide show: how long each picture is shown (videos play to the end)
+    SLIDE_MS = 15 * 1000
+    #slide show: a video that can't be played shows its error message this long
+    SLIDE_ERROR_MS = 3 * 1000
 
     def __init__(self, port=None, background=False):
         #port: TCP port from the command line (else PORT)
@@ -49,6 +53,10 @@ class server_win:
         self.background = background
         self.closing = False
         self.fs_timer = None           #closes the full screen window after FS_IDLE_MS (background)
+        #slide show (background, CMD_KEY_2): every file in turn, then close full screen
+        self.slideshow = False
+        self.slide_timer = None        #moves to the next picture after SLIDE_MS
+        self.slide_paused = False      #a picture held with Enter
         self.file_transf = None
         self.path_files = []
         self.file_idx = -1
@@ -307,6 +315,8 @@ class server_win:
 
     def on_file_received(self, file_info):
         print(f"File received: {file_info}")
+        #an upload ends a slide show: the new file stays on screen
+        self.stop_slideshow()
         self.update_path_info()
         #show the received file - look it up by name, os.listdir() order is arbitrary
         name = os.path.basename(file_info.get("path", file_info["name"]))
@@ -552,6 +562,7 @@ class server_win:
         if self.fs_win is None:
             return
         self._cancel_fs_timer()
+        self.stop_slideshow()
         video_pos = self._video_position()
         #stop VLC before its window is destroyed
         self.stop_video()
@@ -567,20 +578,43 @@ class server_win:
     # background mode (-start -back): TCP keys drive the full screen window
     #----------------------------------------------------
     def background_key(self, key_code):
-        if key_code == socketwork.CMD_KEY_UP:
-            #open full screen with the current file, or the first one
+        if key_code == socketwork.CMD_KEY_2:
+            #slide show of all files, then close full screen
+            self.start_slideshow()
+            return
+        if key_code == socketwork.CMD_KEY_1:
+            #open full screen with the current file, or the first one (ends a slide show)
+            self.stop_slideshow()
             if self.fs_win is None:
                 self.open_fullscreen()
                 if self.file_idx < 0:
                     self.load_next_image()
+        elif key_code == socketwork.CMD_KEY_UP:
+            #the first file - opens full screen if it is closed
+            if self.fs_win is None:
+                self.file_idx = -1      #open on nothing, so the current file doesn't flash first
+                self.open_fullscreen()
+            if self.slideshow:
+                self._show_slide(0)
+            elif self.path_files:
+                self.show_image(0)
         elif self.fs_win is None:
             return              #the other keys work only in full screen
         elif key_code == socketwork.CMD_KEY_RIGHT:
-            self.load_next_image()
+            if self.slideshow:
+                self._show_slide(self.file_idx + 1)     #after the last one: end
+            else:
+                self.load_next_image()
         elif key_code == socketwork.CMD_KEY_LEFT:
-            self.load_prev_image()
+            if self.slideshow:
+                self._show_slide(max(0, self.file_idx - 1))
+            else:
+                self.load_prev_image()
         elif key_code == socketwork.CMD_KEY_ENTER:
-            self.pause_video()
+            if self.slideshow:
+                self.pause_slideshow()
+            else:
+                self.pause_video()
         elif key_code == socketwork.CMD_KEY_DOWN:
             self.close_fullscreen()
             return
@@ -589,9 +623,81 @@ class server_win:
 
     def restart_fs_timer(self):
         #background: close full screen FS_IDLE_MS after the last command
+        #(not during a slide show - it closes full screen itself at the end)
         self._cancel_fs_timer()
-        if self.background and self.fs_win is not None:
+        if self.background and self.fs_win is not None and not self.slideshow:
             self.fs_timer = self.root.after(self.FS_IDLE_MS, self._fs_idle)
+
+
+    #----------------------------------------------------
+    # slide show (background, CMD_KEY_2)
+    #----------------------------------------------------
+    def start_slideshow(self):
+        #(re)start from the first file
+        self.stop_slideshow()
+        #read the folder again - files may have been added or removed since
+        self.update_path_info()
+        if not self.path_files:
+            print("Slide show: no files")
+            return
+        self.slideshow = True
+        self._cancel_fs_timer()
+        if self.fs_win is None:
+            self.open_fullscreen()      #file_idx is -1: opens on nothing
+        print(f"Slide show: {len(self.path_files)} files")
+        self._show_slide(0)
+
+
+    def stop_slideshow(self):
+        self._cancel_slide_timer()
+        self.slideshow = False
+        self.slide_paused = False
+
+
+    def _show_slide(self, idx):
+        self._cancel_slide_timer()
+        self.slide_paused = False
+        if idx >= len(self.path_files):
+            #all shown - close full screen and wait for the next command
+            print("Slide show finished")
+            self.close_fullscreen()
+            return
+        try:
+            self.show_image(idx)
+        except OSError as e:
+            #removed from the folder since the list was read - go on with the next
+            print(f"Slide show: can't show {self.path_files[idx]}: {e}")
+            self.slide_timer = self.root.after(0, self._next_slide)
+            return
+        if not self.video_playing:
+            #a picture (or a file that can't be shown): the next one after SLIDE_MS
+            self.slide_timer = self.root.after(self.SLIDE_MS, self._next_slide)
+        #a video: video_ended / video_error go on to the next one
+
+
+    def _next_slide(self):
+        self.slide_timer = None
+        if self.slideshow:
+            self._show_slide(self.file_idx + 1)
+
+
+    def pause_slideshow(self):
+        if self.video_playing:
+            #the slide show waits for the video's end, so pausing the video pauses it too
+            self.pause_video()
+        elif self.slide_paused:
+            #go on - the picture gets its full time again
+            self.slide_paused = False
+            self.slide_timer = self.root.after(self.SLIDE_MS, self._next_slide)
+        else:
+            self._cancel_slide_timer()
+            self.slide_paused = True
+
+
+    def _cancel_slide_timer(self):
+        if self.slide_timer is not None:
+            self.root.after_cancel(self.slide_timer)
+            self.slide_timer = None
 
 
     def _cancel_fs_timer(self):
@@ -724,12 +830,17 @@ class server_win:
         #keep the video frame; the button plays it again
         if self.video_playing:
             self.pause_btn.config(text="Play")
+            if self.slideshow:
+                self._next_slide()
 
 
     def video_error(self):
         if self.video_playing:
             self.stop_video()
             self._canvas_message("Can't play this video")
+            if self.slideshow:
+                self._cancel_slide_timer()
+                self.slide_timer = self.root.after(self.SLIDE_ERROR_MS, self._next_slide)
 
 
     def on_close(self):
@@ -739,6 +850,7 @@ class server_win:
         self.closing = True
         #stop VLC before Tk destroys the window it draws into
         self._cancel_fs_timer()
+        self.stop_slideshow()
         self.stop_video()
         if self.fs_win is not None:
             self.fs_win.destroy()
@@ -819,7 +931,8 @@ def parse_args(argv=None):
     parser.add_argument("-port", type=port_arg, help=f"TCP port (default {server_win.PORT})")
     parser.add_argument("-back", action="store_true",
                         help="with -start: no window, wait for TCP commands "
-                             "(UP open full screen, RIGHT/LEFT next/previous, ENTER play/pause, DOWN close)")
+                             "(KEY_1 open full screen, UP first file, RIGHT/LEFT next/previous, "
+                             "ENTER play/pause, DOWN close, KEY_2 slide show, KEY_6 exit)")
     return parser.parse_args(argv)
 
 
