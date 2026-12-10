@@ -16,7 +16,7 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
   - **Fotos tab:** **Path** picks a folder (saved to `server.opt`). **Next** shows the next file. **Delete** asks for confirmation and deletes it from disk. **Pause/Play** controls a video.
     - Pictures are drawn with Pillow. Videos are played with python-vlc inside the tab (VLC must be installed).
     - Files the client uploads are saved into this folder and shown when complete.
-  - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. While it is open, the TCP keys Right/Left/Enter/Down act as next / previous / play-pause / close.
+  - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. While it is open, the TCP keys Right/Left/Enter/Key 5/Down act as next / previous / play-pause / delete / close. Key 5 opens a small (90x56) "Delete?" box in the screen centre; Key 5 again deletes, any other key cancels.
   - **Command line:** `-start` starts the server at once. `-port <port>` sets the port; it isn't saved. `-back` (only with `-start`) runs without the window, and TCP keys drive the full screen view and a slide show (see Protocol). Ctrl+C and SIGTERM close the app cleanly.
 - **Client (`client_app.py`):** server IP and port, **Connect**.
   - **Keys tab:** buttons that send one key code per click (Up/Down/Left/Right/Center, Key 1-5).
@@ -40,14 +40,15 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
 | Key | Action |
 |---|---|
 | Key 1 | Opens full screen (the current file, or the first); ends a slide show |
-| Up | Shows the first file (opens full screen if it is closed) |
+| Up | Shows the first file |
 | Right / Left | Next / previous |
 | Enter | Play/Pause; in a slide show it also holds a picture |
+| Key 5 | Deletes the file shown, after a "Delete?" box: Key 5 again deletes and shows the next file, any other key cancels. A video or slide show is held while asking |
 | Down | Closes full screen |
 | Key 2 | Slide show: every file in turn (pictures `SLIDE_MS` = 15 s, videos to their end), then closes full screen |
 | Key 6 | Exits the app |
 
-Right, Left and Enter are ignored while full screen is closed. An upload opens full screen, shows the new file and ends a slide show. Full screen closes after 5 min without a command (`FS_IDLE_MS`), except during a slide show.
+Up, Right, Left, Enter and Key 5 are ignored while full screen is closed. An upload opens full screen, shows the new file and ends a slide show (and closes a Delete box without deleting). Full screen closes after 5 min without a command (`FS_IDLE_MS`), except during a slide show.
 
 **Framing:** TCP is a byte stream, so `socketwork.split_messages()` keeps a receive buffer per connection and passes on only complete messages. The length comes from the command byte (and for `DATA_ACK`, from its length field). An unknown byte is dropped so the stream gets back in step. `RX_BUFF_SIZE` (9216) covers the largest block plus its header.
 

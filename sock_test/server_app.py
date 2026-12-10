@@ -56,6 +56,10 @@ class server_win:
         self.closing = False
         self.fs_timer = None           #closes the full screen window after FS_IDLE_MS (background)
         self.fs_raise = None           #keeps the full screen window on top (FS_RAISE_MS)
+        #full screen delete confirmation (CMD_KEY_5): the next TCP key answers it
+        self.confirm_win = None
+        self.confirm_name = None       #the file it asks about
+        self.confirm_resume = None     #what to restart on "no": None, "video" or "slide"
         #slide show (background, CMD_KEY_2): every file in turn, then close full screen
         self.slideshow = False
         self.slide_timer = None        #moves to the next picture after SLIDE_MS
@@ -240,16 +244,22 @@ class server_win:
 
     def on_key_received(self, key_code):
         print(f"Key received: {key_code}")
-        if self.background:
-            if key_code == socketwork.CMD_KEY_6:
-                #remote exit: close the app (no key flashing on a destroyed window)
-                print("Exit command received")
-                self.on_close()
-                return
+        if self.background and key_code == socketwork.CMD_KEY_6:
+            #remote exit: close the app (no key flashing on a destroyed window)
+            print("Exit command received")
+            self.on_close()
+            return
+        if self.confirm_win is not None:
+            #the delete confirmation takes the next key: KEY_5 deletes, any other cancels
+            self.answer_delete(key_code == socketwork.CMD_KEY_5)
+            self.restart_fs_timer()
+        elif self.background:
             self.background_key(key_code)
         elif self.fs_win is not None:
             #in full screen the remote keys replace the buttons
-            if key_code == socketwork.CMD_KEY_RIGHT:
+            if key_code == socketwork.CMD_KEY_5:
+                self.ask_delete()               #"Delete"
+            elif key_code == socketwork.CMD_KEY_RIGHT:
                 self.load_next_image()          #"Next"
             elif key_code == socketwork.CMD_KEY_LEFT:
                 self.load_prev_image()          #previous
@@ -318,7 +328,8 @@ class server_win:
 
     def on_file_received(self, file_info):
         print(f"File received: {file_info}")
-        #an upload ends a slide show: the new file stays on screen
+        #an upload ends a slide show (and a delete question): the new file stays on screen
+        self._close_confirm()
         self.stop_slideshow()
         self.update_path_info()
         #show the received file - look it up by name, os.listdir() order is arbitrary
@@ -364,25 +375,37 @@ class server_win:
             #nothing shown yet
             return
         file_name = self.path_files[self.file_idx]
-        file_path = os.path.join(self.pathStr.get(), file_name)
         #confirm deletion
         if not messagebox.askyesno("Confirm Delete", f"Delete {file_name} from disk?"):
             return
+        if not self._delete_file(self.file_idx):
+            self.show_image(self.file_idx)      #show (and replay) it again
+            return
+        self._show_after_delete()
+
+
+    def _delete_file(self, idx):
+        #remove path_files[idx] from disk and from the list; False if it can't be deleted
+        file_name = self.path_files[idx]
         #VLC keeps a playing video open, and an open file can't be deleted on Windows
         self.stop_video()
         try:
-            os.remove(file_path)
+            os.remove(os.path.join(self.pathStr.get(), file_name))
         except FileNotFoundError:
             pass    #already gone - just drop it from the list
         except OSError as e:
-            messagebox.showerror("Delete error", f"Can't delete {file_name}:\n{e}")
-            self.show_image(self.file_idx)      #show (and replay) it again
-            return
-        del self.path_files[self.file_idx]
+            self.show_error("Delete error", f"Can't delete {file_name}:\n{e}")
+            return False
+        print(f"Deleted: {file_name}")
+        del self.path_files[idx]
+        return True
+
+
+    def _show_after_delete(self):
+        #the next file has moved into the deleted one's slot (file_idx)
         if self.file_idx >= len(self.path_files):
             self.file_idx = 0
         if self.path_files:
-            #the next file has moved into the current slot - show it
             self.show_image(self.file_idx)
         else:
             self.file_idx = -1
@@ -575,6 +598,13 @@ class server_win:
         self.fs_raise = None
         if self.fs_win is None:
             return
+        self._raise_top(self.fs_win)
+        if self.confirm_win is not None:
+            self._raise_top(self.confirm_win)       #over the full screen window
+        self.fs_raise = self.root.after(self.FS_RAISE_MS, self._keep_on_top)
+
+
+    def _raise_top(self, win):
         if sys.platform == "win32":
             #Tk's lift() doesn't move a window above another app's topmost window -
             #put it at the top of the topmost windows (no move, size or focus change)
@@ -585,11 +615,10 @@ class server_win:
             #handles are 64-bit: without argtypes HWND_TOPMOST (-1) is passed as a bad handle
             set_pos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                 ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-            set_pos(int(self.fs_win.wm_frame(), 16), HWND_TOPMOST, 0, 0, 0, 0,
+            set_pos(int(win.wm_frame(), 16), HWND_TOPMOST, 0, 0, 0, 0,
                     SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
         else:
-            self.fs_win.lift()
-        self.fs_raise = self.root.after(self.FS_RAISE_MS, self._keep_on_top)
+            win.lift()
 
 
     def _cancel_keep_on_top(self):
@@ -603,6 +632,7 @@ class server_win:
             return
         self._cancel_fs_timer()
         self._cancel_keep_on_top()
+        self._close_confirm()
         self.stop_slideshow()
         video_pos = self._video_position()
         #stop VLC before its window is destroyed
@@ -613,6 +643,78 @@ class server_win:
         #back on the tab - unless there is no window (background): then just wait
         if self.file_idx >= 0 and not self.background:
             self.show_image(self.file_idx, video_pos)
+
+
+    #----------------------------------------------------
+    # full screen delete (CMD_KEY_5): a small question in the screen centre,
+    # answered by the next TCP key - KEY_5 deletes, any other key cancels
+    #----------------------------------------------------
+    CONFIRM_W, CONFIRM_H = 90, 56
+
+    def ask_delete(self):
+        if self.fs_win is None or self.confirm_win is not None:
+            return
+        if not self.path_files or not 0 <= self.file_idx < len(self.path_files):
+            return              #nothing shown
+        self.confirm_name = self.path_files[self.file_idx]
+        #hold everything while asking - a slide show must not move on to another file
+        self.confirm_resume = None
+        if self.video_playing and self.player is not None and self.player.get_state() == vlc.State.Playing:
+            self.player.set_pause(1)
+            self.pause_btn.config(text="Play")
+            self.confirm_resume = "video"
+        elif self.slideshow and self.slide_timer is not None:
+            self._cancel_slide_timer()
+            self.confirm_resume = "slide"
+        win = tk.Toplevel(self.root, bg="red")
+        win.overrideredirect(True)          #no title bar (and over the full screen window on X11)
+        if sys.platform == "win32":
+            win.attributes("-topmost", True)
+        x = (win.winfo_screenwidth() - self.CONFIRM_W) // 2
+        y = (win.winfo_screenheight() - self.CONFIRM_H) // 2
+        win.geometry(f"{self.CONFIRM_W}x{self.CONFIRM_H}+{x}+{y}")
+        tk.Label(win, text="Delete?\n5 = yes", bg="red", fg="white",
+                 font=("TkDefaultFont", 10, "bold")).pack(fill=tk.BOTH, expand=True)
+        self.confirm_win = win
+        win.update_idletasks()
+        self._raise_top(win)
+        print(f"Delete {self.confirm_name}? (KEY_5 = yes, any other key = no)")
+
+
+    def answer_delete(self, yes):
+        name, resume = self.confirm_name, self.confirm_resume
+        self._close_confirm()
+        if yes and name in self.path_files:
+            idx = self.path_files.index(name)
+            self.file_idx = idx
+            if not self._delete_file(idx):
+                #can't delete: show it again
+                if self.slideshow:
+                    self._show_slide(idx)
+                else:
+                    self.show_image(idx)
+                return
+            if self.slideshow:
+                if idx >= len(self.path_files):
+                    #the last file went: the show ends - keep file_idx valid for the next Key 1
+                    self.file_idx = 0 if self.path_files else -1
+                self._show_slide(idx)       #the next file; after the last one the show ends
+            else:
+                self._show_after_delete()
+            return
+        print("Delete cancelled")
+        #no: go on as before
+        if resume == "video" and self.video_playing and self.player is not None:
+            self.player.set_pause(0)
+            self.pause_btn.config(text="Pause")
+        elif resume == "slide" and self.slideshow:
+            self.slide_timer = self.root.after(self.SLIDE_MS, self._next_slide)
+
+
+    def _close_confirm(self):
+        if self.confirm_win is not None:
+            self.confirm_win.destroy()
+        self.confirm_win = self.confirm_name = self.confirm_resume = None
 
 
     #----------------------------------------------------
@@ -630,17 +732,17 @@ class server_win:
                 self.open_fullscreen()
                 if self.file_idx < 0:
                     self.load_next_image()
+        elif self.fs_win is None:
+            return              #the other keys work only in full screen
         elif key_code == socketwork.CMD_KEY_UP:
-            #the first file - opens full screen if it is closed
-            if self.fs_win is None:
-                self.file_idx = -1      #open on nothing, so the current file doesn't flash first
-                self.open_fullscreen()
+            #the first file
             if self.slideshow:
                 self._show_slide(0)
             elif self.path_files:
                 self.show_image(0)
-        elif self.fs_win is None:
-            return              #the other keys work only in full screen
+        elif key_code == socketwork.CMD_KEY_5:
+            #delete the file shown - asks first, the next key answers
+            self.ask_delete()
         elif key_code == socketwork.CMD_KEY_RIGHT:
             if self.slideshow:
                 self._show_slide(self.file_idx + 1)     #after the last one: end
@@ -830,11 +932,16 @@ class server_win:
         #gen: give up if another video was started meanwhile
         if gen != self.video_gen or not self.video_playing:
             return
-        if self.player.get_state() == vlc.State.Playing:
-            if start_ms > 0:
-                self.player.set_time(start_ms)
+        state = self.player.get_state()
+        if state == vlc.State.Playing:
+            #pause first, then seek while paused: a seek made while it starts playing can be
+            #lost (get_time() already reports the new time, then pausing drops the seek)
             self.player.set_pause(1)
-        elif tries > 0:
+        elif state == vlc.State.Paused:
+            if start_ms > 0:
+                self.player.set_time(start_ms)      #shows the frame at start_ms
+            return
+        if tries > 0:
             self.root.after(50, self._pause_when_playing, gen, start_ms, tries - 1)
 
 
@@ -974,7 +1081,7 @@ def parse_args(argv=None):
     parser.add_argument("-back", action="store_true",
                         help="with -start: no window, wait for TCP commands "
                              "(KEY_1 open full screen, UP first file, RIGHT/LEFT next/previous, "
-                             "ENTER play/pause, DOWN close, KEY_2 slide show, KEY_6 exit)")
+                             "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_6 exit)")
     return parser.parse_args(argv)
 
 
