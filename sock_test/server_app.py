@@ -66,6 +66,7 @@ class server_win:
         self.confirm_win = None
         self.confirm_name = None       #the file it asks about
         self.confirm_resume = None     #what to restart on "no": None, "video" or "slide"
+        self.confirm_action = None     #"delete" (KEY_5) or "exit" (KEY_6 / F6)
         #slide show (background, CMD_KEY_2): every file in turn, then close full screen
         self.slideshow = False
         self.slide_timer = None        #moves to the next picture after SLIDE_MS
@@ -283,15 +284,21 @@ class server_win:
     def on_key_received(self, key_code, source="tcp"):
         #source: "tcp", "keyboard" or "menu" - all three use the same key map
         print(f"Key received ({source}): {key_code}")
-        if self.background and key_code == socketwork.CMD_KEY_6:
-            #remote exit: close the app (no key flashing on a destroyed window)
-            print("Exit command received")
-            self.on_close()
-            return
         if self.confirm_win is not None:
-            #the delete confirmation takes the next key: KEY_5 deletes, any other cancels
-            self.answer_delete(key_code == socketwork.CMD_KEY_5)
+            #a Delete/Exit box takes the next key: KEY_5 / KEY_6 says yes, any other key no
+            if self.confirm_action == "exit":
+                if key_code == socketwork.CMD_KEY_6:
+                    #close the app (no key flashing on a destroyed window)
+                    print("Exit confirmed")
+                    self.on_close()
+                    return
+                self._cancel_confirm("Exit cancelled")
+            else:
+                self.answer_delete(key_code == socketwork.CMD_KEY_5)
             self.restart_fs_timer()
+        elif key_code == socketwork.CMD_KEY_6:
+            #exit (TCP KEY_6 or F6, full screen only - window or background mode) - asks first
+            self.ask_exit()
         else:
             self.fullscreen_key(key_code)
         if key_code == socketwork.CMD_KEY_UP:
@@ -677,8 +684,9 @@ class server_win:
 
 
     #----------------------------------------------------
-    # full screen delete (CMD_KEY_5): a small question in the screen centre,
-    # answered by the next TCP key - KEY_5 deletes, any other key cancels
+    # confirmation box: a small question in the screen centre, answered by the next key.
+    # Delete (CMD_KEY_5, full screen): KEY_5 deletes. Exit (CMD_KEY_6 or F6, full screen):
+    # KEY_6 exits. Any other key cancels
     #----------------------------------------------------
     CONFIRM_W, CONFIRM_H = 90, 56
 
@@ -688,6 +696,20 @@ class server_win:
         if not self.path_files or not 0 <= self.file_idx < len(self.path_files):
             return              #nothing shown
         self.confirm_name = self.path_files[self.file_idx]
+        self._open_confirm("delete", "Delete?\n5 = yes")
+        print(f"Delete {self.confirm_name}? (KEY_5 = yes, any other key = no)")
+
+
+    def ask_exit(self):
+        #full screen only (window or background mode)
+        if self.fs_win is None or self.confirm_win is not None:
+            return
+        self._open_confirm("exit", "Exit?\n6 = yes")
+        print("Exit the app? (KEY_6 = yes, any other key = no)")
+
+
+    def _open_confirm(self, action, text):
+        self.confirm_action = action
         #hold everything while asking - a slide show must not move on to another file
         self.confirm_resume = None
         if self.video_playing and self.player is not None and self.player.get_state() == vlc.State.Playing:
@@ -704,37 +726,42 @@ class server_win:
         x = (win.winfo_screenwidth() - self.CONFIRM_W) // 2
         y = (win.winfo_screenheight() - self.CONFIRM_H) // 2
         win.geometry(f"{self.CONFIRM_W}x{self.CONFIRM_H}+{x}+{y}")
-        tk.Label(win, text="Delete?\n5 = yes", bg="red", fg="white",
+        tk.Label(win, text=text, bg="red", fg="white",
                  font=("TkDefaultFont", 10, "bold")).pack(fill=tk.BOTH, expand=True)
         self.confirm_win = win
         win.update_idletasks()
         self._raise_top(win)
-        print(f"Delete {self.confirm_name}? (KEY_5 = yes, any other key = no)")
 
 
     def answer_delete(self, yes):
-        name, resume = self.confirm_name, self.confirm_resume
-        self._close_confirm()
-        if yes and name in self.path_files:
-            idx = self.path_files.index(name)
-            self.file_idx = idx
-            if not self._delete_file(idx):
-                #can't delete: show it again
-                if self.slideshow:
-                    self._show_slide(idx)
-                else:
-                    self.show_image(idx)
-                return
-            if self.slideshow:
-                if idx >= len(self.path_files):
-                    #the last file went: the show ends - keep file_idx valid for the next Key 1
-                    self.file_idx = 0 if self.path_files else -1
-                self._show_slide(idx)       #the next file; after the last one the show ends
-            else:
-                self._show_after_delete()
+        name = self.confirm_name
+        if not (yes and name in self.path_files):
+            self._cancel_confirm("Delete cancelled")
             return
-        print("Delete cancelled")
-        #no: go on as before
+        self._close_confirm()
+        idx = self.path_files.index(name)
+        self.file_idx = idx
+        if not self._delete_file(idx):
+            #can't delete: show it again
+            if self.slideshow:
+                self._show_slide(idx)
+            else:
+                self.show_image(idx)
+            return
+        if self.slideshow:
+            if idx >= len(self.path_files):
+                #the last file went: the show ends - keep file_idx valid for the next Key 1
+                self.file_idx = 0 if self.path_files else -1
+            self._show_slide(idx)       #the next file; after the last one the show ends
+        else:
+            self._show_after_delete()
+
+
+    def _cancel_confirm(self, message):
+        #"no": close the box and go on as before
+        resume = self.confirm_resume
+        self._close_confirm()
+        print(message)
         if resume == "video" and self.video_playing and self.player is not None:
             self.player.set_pause(0)
             self.pause_btn.config(text="Pause")
@@ -745,7 +772,7 @@ class server_win:
     def _close_confirm(self):
         if self.confirm_win is not None:
             self.confirm_win.destroy()
-        self.confirm_win = self.confirm_name = self.confirm_resume = None
+        self.confirm_win = self.confirm_name = self.confirm_resume = self.confirm_action = None
 
 
     #----------------------------------------------------
@@ -1113,7 +1140,7 @@ def parse_args(argv=None):
     parser.add_argument("-back", action="store_true",
                         help="with -start: no window, wait for TCP commands "
                              "(KEY_1 open full screen, UP first file, RIGHT/LEFT next/previous, "
-                             "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_6 exit; "
+                             "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_6 exit (both ask first); "
                              "keyboard: arrows, Enter, F1-F6 = KEY_1-6)")
     return parser.parse_args(argv)
 

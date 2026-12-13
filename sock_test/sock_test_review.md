@@ -18,7 +18,7 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
     - Files the client uploads are saved into this folder and shown when complete.
   - **Actions menu:** Full Screen (like Key 1, F1), Slide Show (like Key 2, F2), Options (disabled, not done yet), Exit.
   - **Keyboard:** the arrows, Enter and F1-F6 act like the TCP keys Up/Down/Left/Right/Enter and Key 1-6, in the main and full screen windows. In the Port, Packet and Path fields the arrows and Enter keep their usual job.
-  - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. TCP keys, keyboard keys and the menu all use the key map below (Key 6 exits only in background mode). Key 5 opens a small (90x56) "Delete?" box in the screen centre; Key 5 again deletes, any other key cancels. On Linux the frameless window takes the keyboard focus back when another app has it.
+  - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. TCP keys, keyboard keys and the menu all use the key map below (Key 6 / F6 exits the app after asking, in full screen only). Key 5 opens a small (90x56) "Delete?" box in the screen centre; Key 5 again deletes, any other key cancels. On Linux the frameless window takes the keyboard focus back when another app has it.
   - **Command line:** `-start` starts the server at once. `-port <port>` sets the port; it isn't saved. `-back` (only with `-start`) runs without the window, and TCP keys drive the full screen view and a slide show (see Protocol). Ctrl+C and SIGTERM close the app cleanly.
 - **Client (`client_app.py`):** server IP and port, **Connect**.
   - **Keys tab:** buttons that send one key code per click (Up/Down/Left/Right/Center, Key 1-5).
@@ -48,9 +48,9 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
 | Key 5 (F5) | Deletes the file shown, after a "Delete?" box: Key 5 again deletes and shows the next file, any other key cancels. A video or slide show is held while asking |
 | Down (↓) | Closes full screen |
 | Key 2 (F2) | Slide show: every file in turn (pictures `SLIDE_MS` = 15 s, videos to their end), then closes full screen |
-| Key 6 (F6) | Exits the app (background mode only) |
+| Key 6 (F6) | Exits the app, after an "Exit?" box: Key 6 again exits, any other key cancels. Only while full screen is open, in the window and in background mode |
 
-Up, Right, Left, Enter and Key 5 are ignored while full screen is closed. An upload opens full screen, shows the new file and ends a slide show (and closes a Delete box without deleting). Full screen closes after 5 min without a command (`FS_IDLE_MS`), except during a slide show.
+Up, Right, Left, Enter, Key 5 and Key 6 are ignored while full screen is closed. An upload opens full screen, shows the new file and ends a slide show (and closes a Delete/Exit box, saying no). While a box is open, the next key only answers it. Full screen closes after 5 min without a command (`FS_IDLE_MS`), except during a slide show.
 
 **Framing:** TCP is a byte stream, so `socketwork.split_messages()` keeps a receive buffer per connection and passes on only complete messages. The length comes from the command byte (and for `DATA_ACK`, from its length field). An unknown byte is dropped so the stream gets back in step. `RX_BUFF_SIZE` (9216) covers the largest block plus its header.
 
