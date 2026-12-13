@@ -36,6 +36,12 @@ class server_win:
     KEY_TIME = 300
     #files shown with VLC instead of PIL (Raspberry Pi 3: H.264 up to 1080p is hardware decoded)
     VIDEO_EXTS = ('.mp4', '.m4v', '.mkv', '.avi', '.mov', '.webm', '.mpg', '.mpeg', '.3gp', '.wmv')
+    #keyboard keys that act like the TCP key commands (Tk keysym -> key code)
+    KEYBOARD_KEYS = {"Up": socketwork.CMD_KEY_UP, "Down": socketwork.CMD_KEY_DOWN,
+                     "Left": socketwork.CMD_KEY_LEFT, "Right": socketwork.CMD_KEY_RIGHT,
+                     "Return": socketwork.CMD_KEY_ENTER, "KP_Enter": socketwork.CMD_KEY_ENTER,
+                     "F1": socketwork.CMD_KEY_1, "F2": socketwork.CMD_KEY_2, "F3": socketwork.CMD_KEY_3,
+                     "F4": socketwork.CMD_KEY_4, "F5": socketwork.CMD_KEY_5, "F6": socketwork.CMD_KEY_6}
     STATUS_DISABLED = "Disabled"
     STATUS_CONNECTED = "Connected"
     STATUS_DISCONNECTED = "Disconnected"
@@ -86,6 +92,21 @@ class server_win:
         self.packetStr = tk.StringVar(value=str(default_packet))
         self.root.title(self.APP_TITLE)
         self.root.geometry("350x500+20+50")
+        #menu: Actions
+        menubar = tk.Menu(self.root)
+        actions = tk.Menu(menubar, tearoff=0)
+        actions.add_command(label="Full Screen", accelerator="F1",
+                            command=lambda: self.on_key_received(socketwork.CMD_KEY_1, "menu"))
+        actions.add_command(label="Slide Show", accelerator="F2",
+                            command=lambda: self.on_key_received(socketwork.CMD_KEY_2, "menu"))
+        actions.add_command(label="Options", state=tk.DISABLED)     #not done yet
+        actions.add_separator()
+        actions.add_command(label="Exit", command=self.on_close)
+        menubar.add_cascade(label="Actions", menu=actions)
+        self.actions_menu = actions
+        self.root.config(menu=menubar)
+        #arrows, Enter and F1-F6 act like the TCP keys (in every window of the app)
+        self.root.bind_all("<Key>", self.on_keyboard)
         self.root.configure(bg="#fffecb")
         #configure notebook tab style - use alt theme which supports background colors better
         style = ttk.Style()
@@ -242,8 +263,26 @@ class server_win:
             self.status.config(text=status)
 
 
-    def on_key_received(self, key_code):
-        print(f"Key received: {key_code}")
+    def on_keyboard(self, event):
+        code = self.KEYBOARD_KEYS.get(event.keysym)
+        if code is None:
+            return
+        widget = event.widget
+        if isinstance(widget, str):     #a Tk-internal window (e.g. a menu)
+            return
+        #only in the main and the full screen window (not in dialogs like "Confirm Delete")
+        if widget.winfo_toplevel() not in (self.root, self.fs_win):
+            return
+        #arrows and Enter keep their usual job in the Port, Packet and Path fields
+        if isinstance(widget, (tk.Entry, ttk.Entry)) and not event.keysym.startswith("F"):
+            return
+        self.on_key_received(code, "keyboard")
+        return "break"
+
+
+    def on_key_received(self, key_code, source="tcp"):
+        #source: "tcp", "keyboard" or "menu" - all three use the same key map
+        print(f"Key received ({source}): {key_code}")
         if self.background and key_code == socketwork.CMD_KEY_6:
             #remote exit: close the app (no key flashing on a destroyed window)
             print("Exit command received")
@@ -253,20 +292,8 @@ class server_win:
             #the delete confirmation takes the next key: KEY_5 deletes, any other cancels
             self.answer_delete(key_code == socketwork.CMD_KEY_5)
             self.restart_fs_timer()
-        elif self.background:
-            self.background_key(key_code)
-        elif self.fs_win is not None:
-            #in full screen the remote keys replace the buttons
-            if key_code == socketwork.CMD_KEY_5:
-                self.ask_delete()               #"Delete"
-            elif key_code == socketwork.CMD_KEY_RIGHT:
-                self.load_next_image()          #"Next"
-            elif key_code == socketwork.CMD_KEY_LEFT:
-                self.load_prev_image()          #previous
-            elif key_code == socketwork.CMD_KEY_ENTER:
-                self.pause_video()              #"Play/Pause"
-            elif key_code == socketwork.CMD_KEY_DOWN:
-                self.close_fullscreen()
+        else:
+            self.fullscreen_key(key_code)
         if key_code == socketwork.CMD_KEY_UP:
             self.up_key.config(bg="red")
             self.root.after(self.KEY_TIME, lambda: self.up_key.config(bg="gray90"))
@@ -599,6 +626,10 @@ class server_win:
         if self.fs_win is None:
             return
         self._raise_top(self.fs_win)
+        if sys.platform.startswith("linux") and self.fs_win.focus_get() is None:
+            #X11: the frameless window gets no keyboard focus from the window manager -
+            #take it back (only when another app has it) so the arrow and F keys work
+            self.fs_win.focus_force()
         if self.confirm_win is not None:
             self._raise_top(self.confirm_win)       #over the full screen window
         self.fs_raise = self.root.after(self.FS_RAISE_MS, self._keep_on_top)
@@ -718,9 +749,10 @@ class server_win:
 
 
     #----------------------------------------------------
-    # background mode (-start -back): TCP keys drive the full screen window
+    # full screen keys - TCP, keyboard (arrows, Enter, F1-F6) and the Actions menu.
+    # In background mode (-start -back) they are the only way to drive the app
     #----------------------------------------------------
-    def background_key(self, key_code):
+    def fullscreen_key(self, key_code):
         if key_code == socketwork.CMD_KEY_2:
             #slide show of all files, then close full screen
             self.start_slideshow()
@@ -1081,7 +1113,8 @@ def parse_args(argv=None):
     parser.add_argument("-back", action="store_true",
                         help="with -start: no window, wait for TCP commands "
                              "(KEY_1 open full screen, UP first file, RIGHT/LEFT next/previous, "
-                             "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_6 exit)")
+                             "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_6 exit; "
+                             "keyboard: arrows, Enter, F1-F6 = KEY_1-6)")
     return parser.parse_args(argv)
 
 

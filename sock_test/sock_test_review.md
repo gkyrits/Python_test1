@@ -16,7 +16,9 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
   - **Fotos tab:** **Path** picks a folder (saved to `server.opt`). **Next** shows the next file. **Delete** asks for confirmation and deletes it from disk. **Pause/Play** controls a video.
     - Pictures are drawn with Pillow. Videos are played with python-vlc inside the tab (VLC must be installed).
     - Files the client uploads are saved into this folder and shown when complete.
-  - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. While it is open, the TCP keys Right/Left/Enter/Key 5/Down act as next / previous / play-pause / delete / close. Key 5 opens a small (90x56) "Delete?" box in the screen centre; Key 5 again deletes, any other key cancels.
+  - **Actions menu:** Full Screen (like Key 1, F1), Slide Show (like Key 2, F2), Options (disabled, not done yet), Exit.
+  - **Keyboard:** the arrows, Enter and F1-F6 act like the TCP keys Up/Down/Left/Right/Enter and Key 1-6, in the main and full screen windows. In the Port, Packet and Path fields the arrows and Enter keep their usual job.
+  - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. TCP keys, keyboard keys and the menu all use the key map below (Key 6 exits only in background mode). Key 5 opens a small (90x56) "Delete?" box in the screen centre; Key 5 again deletes, any other key cancels. On Linux the frameless window takes the keyboard focus back when another app has it.
   - **Command line:** `-start` starts the server at once. `-port <port>` sets the port; it isn't saved. `-back` (only with `-start`) runs without the window, and TCP keys drive the full screen view and a slide show (see Protocol). Ctrl+C and SIGTERM close the app cleanly.
 - **Client (`client_app.py`):** server IP and port, **Connect**.
   - **Keys tab:** buttons that send one key code per click (Up/Down/Left/Right/Center, Key 1-5).
@@ -35,18 +37,18 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
 | 0x23 `FILE_END` | client → server | 1 byte | Whole file sent |
 | 0x24 `FILE_CANCEL` | — | 1 byte | Defined, never sent or handled |
 
-**Background mode keys** (`-start -back`):
+**Full screen keys** (TCP, keyboard in brackets; in background mode `-start -back` the only control):
 
 | Key | Action |
 |---|---|
-| Key 1 | Opens full screen (the current file, or the first); ends a slide show |
-| Up | Shows the first file |
-| Right / Left | Next / previous |
-| Enter | Play/Pause; in a slide show it also holds a picture |
-| Key 5 | Deletes the file shown, after a "Delete?" box: Key 5 again deletes and shows the next file, any other key cancels. A video or slide show is held while asking |
-| Down | Closes full screen |
-| Key 2 | Slide show: every file in turn (pictures `SLIDE_MS` = 15 s, videos to their end), then closes full screen |
-| Key 6 | Exits the app |
+| Key 1 (F1) | Opens full screen (the current file, or the first); ends a slide show |
+| Up (↑) | Shows the first file |
+| Right / Left (→ / ←) | Next / previous |
+| Enter (Enter) | Play/Pause; in a slide show it also holds a picture |
+| Key 5 (F5) | Deletes the file shown, after a "Delete?" box: Key 5 again deletes and shows the next file, any other key cancels. A video or slide show is held while asking |
+| Down (↓) | Closes full screen |
+| Key 2 (F2) | Slide show: every file in turn (pictures `SLIDE_MS` = 15 s, videos to their end), then closes full screen |
+| Key 6 (F6) | Exits the app (background mode only) |
 
 Up, Right, Left, Enter and Key 5 are ignored while full screen is closed. An upload opens full screen, shows the new file and ends a slide show (and closes a Delete box without deleting). Full screen closes after 5 min without a command (`FS_IDLE_MS`), except during a slide show.
 
