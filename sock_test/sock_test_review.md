@@ -1,8 +1,10 @@
 # sock_test review
 
-Review of `sock_test/` (a Tkinter TCP client/server pair). Current as of 2026-12-09, branch `develop`, commit ac32b66 ("server: CMD_KEY_6 exits the app in background mode"). Replaces the 2026-12-04 review (at 5b93cd2).
+Review of `sock_test/` (a Tkinter TCP client/server pair). Current as of 2026-12-13, branch `develop`, commit 4b5c541 ("untracked"). Replaces the 2026-12-09 review (at ac32b66).
 
-**Status:** since the last review, the u32 packet number (bug 3) and the client half of bug 1 are fixed and committed, along with Delete and the progress bar. The server gained a selectable packet size, video playback, a full screen view and a command-line background mode. Eight bugs are still open (bugs 1, 2 and 4-9); two of them (6 and 9) now matter more because of background mode. One new item: bug 10, background mode's file list goes stale.
+**Status:** since the last review, the u32 packet number (bug 3) and the client half of bug 1 are fixed and committed, along with Delete and the progress bar. The server gained a selectable packet size, video playback, a full screen view and a command-line background mode. Eight bugs are still open (bugs 1, 2 and 4-9); two of them (6 and 9) now matter more because of background mode. Bug 10 (background mode's file list goes stale) was found then.
+
+**Update 2026-12-13:** since ac32b66 the server gained the full screen key map (Key 1-6), Key 5 delete and Key 6 exit with a confirmation box, the slide show and the periodic slide show (Key 2, Key 3), the Actions menu and keyboard keys, and keeps full screen above other apps. These were reviewed again and tested on Windows (real VLC, real key presses). One new bug was found and fixed (the Periodic box could leave a video paused, see the Fixed table). Bugs 1-10 are unchanged; line numbers below are updated. `.gitignore` and `file_transfer_protocol.md` are now committed.
 
 ## What it does
 
@@ -41,14 +43,14 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
 
 | Key | Action |
 |---|---|
-| Key 1 (F1) | Opens full screen (the current file, or the first); ends a slide show |
+| Key 1 (F1) | Opens full screen (the current file, or the first); ends a slide show. With periodic mode on it asks "Periodic off? 1 = yes" first |
 | Up (↑) | Shows the first file |
 | Right / Left (→ / ←) | Next / previous |
 | Enter (Enter) | Play/Pause; in a slide show it also holds a picture |
 | Key 5 (F5) | Deletes the file shown, after a "Delete?" box: Key 5 again deletes and shows the next file, any other key cancels. A video or slide show is held while asking |
 | Down (↓) | Closes full screen |
-| Key 2 (F2) | Slide show: every file in turn for `SLIDE_MS` = 10 s (a shorter video moves on at its end, a longer one is cut), then closes full screen. Enter holds a slide, and it keeps the time it had left |
-| Key 3 (F3) | Periodic slide show on/off, after a "Periodic on?/off?" box (Key 3 again = yes, any other key = no; full screen open or closed). On: a show now, then again `PERIODIC_MS` = 5 min after each show ends (however it ended). Off: a running show ends |
+| Key 2 (F2) | Slide show: every file in turn (pictures `SLIDE_MS` = 10 s, videos to their end), then closes full screen. Enter holds a slide (a picture keeps the time it had left). With periodic mode on it asks "Periodic off? 2 = yes" first |
+| Key 3 (F3) | Periodic slide show on/off, after a "Periodic on?/off?" box (Key 3 again = yes, any other key = no; full screen open or closed). On: a show now, then again `PERIODIC_MS` = 5 min after each show ends (however it ended). Off: a running show ends. Key 1 / Key 2 while it is on ask "Periodic off?" too (the same key = yes), then do their own job |
 | Key 6 (F6) | Exits the app, after an "Exit?" box: Key 6 again exits, any other key cancels. Only while full screen is open, in the window and in background mode |
 
 Up, Right, Left, Enter, Key 5 and Key 6 are ignored while full screen is closed. An upload opens full screen, shows the new file and ends a slide show (and closes a Delete/Exit box, saying no). While a box is open, the next key only answers it. Full screen closes after 5 min without a command (`FS_IDLE_MS`), except during a slide show.
@@ -93,7 +95,7 @@ The earlier `test_server_connection.py` is no longer in the folder. Testing for 
 
 1. **Files left open.**
    - Client: a transfer abandoned midway (a new **Send** or a disconnect) leaves its file open until the old `FileTransfer` is garbage-collected. (The file is closed after `FILE_END`.)
-   - Server: on disconnect (`server_app.py:289`) `file_transf` is dropped with the half-written file still open. A second `FILE_INFO` during a transfer opens a new file without closing the first. Close the file in both cases, and maybe delete the partial file.
+   - Server: on disconnect (`server_app.py:357`) `file_transf` is dropped with the half-written file still open. A second `FILE_INFO` during a transfer opens a new file without closing the first. Close the file in both cases, and maybe delete the partial file.
 
 2. **Transfer errors are not handled.**
    - `FileTransfer` calls `sendall` directly on the socket from Tk callbacks. If the connection drops, the exception escapes into Tk: there is a traceback on the console and no message box. `ClientSock` also doesn't notice the broken connection the way it does in `send()`.
@@ -102,13 +104,13 @@ The earlier `test_server_connection.py` is no longer in the folder. Testing for 
    - An empty (0-byte) file is never saved. The server opens the output file only when the first data block arrives, and a 0-byte upload goes straight to `FILE_END`.
    - `_send_file_data` (`file_transfer.py:105`) leaves `data`/`datasize` unset if the file isn't open. It also uses `self.file_info.get` without a None check, so an unexpected `DATA_REQ` raises `NameError`/`AttributeError`.
 
-3. **The IP thread updates Tk widgets from a worker thread** (`server_app.py:794-795`).
+3. **The IP thread updates Tk widgets from a worker thread** (`server_app.py:1214-1215`).
    - Tkinter isn't thread-safe. On some builds this raises `RuntimeError: main thread is not in main loop`, especially while the window closes.
-   - On exit, `ip_thrd.join()` (`server_app.py:847`) waits for the 10 s `sleep`. So exiting (window close, Ctrl+C, or Key 6 in background mode) takes up to 10 s; Key 6 measured 6 s.
+   - On exit, `ip_thrd.join()` (`server_app.py:1270`) waits for the 10 s `sleep`. So exiting (window close, Ctrl+C, or Key 6 in background mode) takes up to 10 s; Key 6 measured 6 s.
    - Fix: keep `get_ipaddress()` in the thread (it can take seconds on Linux), but pass the result with `root.after(0, …)`. Wait on a `threading.Event` with `wait(tmout)` instead of `sleep`, so exit is immediate.
    - Also: the locals `ETH_IP`/`WIFI_IP` hide the class constants of the same name. In background mode the thread still prints the whole dict every 10 s.
 
-4. **The server keeps a stale path.** `FileTransfer` is created on connect with the Fotos path at that moment (`server_app.py:283`). If the path is changed while a client is connected, uploads still go to the old folder, and `on_file_received` (which lists the new folder) shows nothing. Read the path when `FILE_INFO` arrives.
+4. **The server keeps a stale path.** `FileTransfer` is created on connect with the Fotos path at that moment (`server_app.py:353`). If the path is changed while a client is connected, uploads still go to the old folder, and `on_file_received` (which lists the new folder) shows nothing. Read the path when `FILE_INFO` arrives.
 
 5. **Race in `ClientSock.send()`** (`socketwork.py:240`): `self.sock` is checked, then used. The receive thread can set it to None in between, giving "'NoneType' object has no attribute 'sendall'". Take a local copy. *(open since c1d7019)*
 
@@ -144,6 +146,8 @@ The earlier `test_server_connection.py` is no longer in the folder. Testing for 
 | Client left the sent file open (locked on Windows until the next Send) | `_close_file()` on `FILE_END`, and before reopening at block 0 | 0176695 | After `FILE_END`, `fd` is None and the source file can be deleted |
 | No close handler on the server: VLC kept drawing into a destroyed window | `on_close()` stops and releases VLC, then destroys the window; also on Ctrl+C/SIGTERM | 2083e6a, 0fe48e2 | Clean exit with a video playing, and on SIGINT (sockets: see bug 8) |
 | The picture redraw after a resize showed the last file when none was selected (`file_idx` -1) | `canvas_resize` returns when `file_idx < 0` or a video is showing | 2083e6a | Resize before any file is shown draws nothing |
+| "Yes" to the Periodic box (Key 3) left a video it had paused still paused when it turned periodic mode off with no show running | `answer_periodic` resumes what the box held (like "no") before switching the mode | uncommitted | Video in full screen, Key 3, Key 3 (off): plays again, button "Pause"; periodic and exit tests pass |
+| Slide show: pictures after a video were cut short (4-6 s instead of 10 s), more so with every video | `video_ended` called `_next_slide`, the timer's callback, which drops `slide_timer` without cancelling it; the video's timer then fired during the next picture. Now `video_ended` calls `_show_slide`, and a video slide has no timer at all (it plays to its end) | uncommitted | Real 10 s slides, videos of 4, 9.9 and 19.7 s: every picture 10.0-10.1 s, videos their own length, in a Key 2 show and two periodic rounds |
 
 Earlier review items now done:
 - The aspect ratio is kept in full screen; the tab still stretches.
@@ -152,19 +156,18 @@ Earlier review items now done:
 ## Smaller improvements
 
 - `filedialog.askopenfile` (`client_app.py:165`) leaves an open file handle; use `askopenfilename`. In the client `Image.open` is never closed either (fixed in the server).
-- The folder list includes subfolders and non-image files: the filter is commented out in `update_path_info` (`server_app.py:392`). A subfolder or an unknown file shows "No Supported Image File" in full screen, for a full 15 s in a slide show. Filter by picture extensions plus `VIDEO_EXTS`.
+- The folder list includes subfolders and non-image files: the filter is commented out in `update_path_info` (`server_app.py:477`). A subfolder or an unknown file shows "No Supported Image File" in full screen, for a full 15 s in a slide show. Filter by picture extensions plus `VIDEO_EXTS`.
 - `from tkinter import Image` is overwritten by `PIL.Image`. `global tkimg` would be clearer as `self.tkimg`.
-- `on_key_received` (`server_app.py:230`) has ten near-identical flash branches; a `{code: label}` dict would replace them. Repeat presses clear the highlight early because the earlier timer still fires. The server accepts Key 6, but there is no Key 6 label on the server or button on the client, so only another client can send Exit.
+- `on_key_received` (`server_app.py:293`) has ten near-identical flash branches; a `{code: label}` dict would replace them. Repeat presses clear the highlight early because the earlier timer still fires. The server accepts Key 6, but there is no Key 6 label on the server or button on the client, so only another client can send Exit.
 - `on_file_transfer` in both apps prints `data[0]` before checking `not data`.
 - Each block prints three or four console lines and goes through `root.after`. For large files the printing dominates, and in background mode it fills any log. Gate the prints behind a debug flag (or `-v`).
-- `.gitignore` doesn't list `__pycache__/`, so it shows as untracked. `file_transfer_protocol.md` is untracked too.
 - `win_ipaddr.py` looks correct (its ctypes layouts match the Windows headers). Only the name is misleading; `netinfo.py` would fit better.
-- A Toplevel of the withdrawn root opens fine on Windows. The frameless full screen window on Linux gets no keyboard focus from the window manager, so Escape may not work there (double-click and the TCP keys do). Staying on top of raspi_play is tested on Windows only.
+- A Toplevel of the withdrawn root opens fine on Windows. The frameless full screen window on Linux gets no keyboard focus from the window manager, so Escape may not work there (double-click and the TCP keys do). Staying on top of raspi_play, the keyboard focus taken back every second, and the 90 px confirmation boxes are tested on Windows only.
 
 ## Suggested order
 
 1. Stop the sockets in `on_close` and make the IP thread exit at once (bugs 8, 3): Key 6 and Ctrl+C then exit immediately and cleanly.
-2. Refresh the file list in background mode (bug 10). This matters for a server left running.
+2. Refresh the file list in background mode (bug 10). This matters for a server left running, as the periodic slide show now invites.
 3. Close files and handle transfer errors and cancel (bugs 1, 2), and save empty files.
 4. Add a loopback transfer test (bug 9) and commit it.
 5. The rest: stale path (4), the socketwork races (5-7) and the smaller items.

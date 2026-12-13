@@ -58,14 +58,14 @@ The keys control the server's full screen picture/video view. In a server starte
 
 | Key | Action |
 |---|---|
-| Key 1 | Open full screen (current file, or the first one); ends a slide show |
+| Key 1 | Open full screen (current file, or the first one); ends a slide show. While the periodic slide show is on, it first asks "Periodic off? 1 = yes" (see Key 3) |
 | Up | Show the first file |
 | Right / Left | Next / previous file |
 | Center (Enter) | Play/Pause a video; in a slide show, also holds a picture |
 | Key 5 | Delete the file shown: a small "Delete?" box opens in the screen centre. Key 5 again deletes it from the server's disk and shows the next file; any other key cancels (that key does nothing else). While asking, a video or slide show is held |
 | Down | Close full screen (ends a slide show) |
-| Key 2 | Slide show: open full screen and show every file in turn for 10 s each (a shorter video moves on at its end, a longer one is cut), then close full screen |
-| Key 3 | Periodic slide show on/off, after a small "Periodic on?" / "Periodic off?" box (Key 3 again = yes, any other key = no; full screen open or closed). On: a slide show runs now, and again 5 minutes after each show ends, until it is turned off. Off: a running show ends and full screen closes |
+| Key 2 | Slide show: open full screen and show every file in turn (pictures 10 s each, videos play to their end), then close full screen. While the periodic slide show is on, it first asks "Periodic off? 2 = yes" (see Key 3) |
+| Key 3 | Periodic slide show on/off, after a small "Periodic on?" / "Periodic off?" box (Key 3 again = yes, any other key = no; full screen open or closed). On: a slide show runs now, and again 5 minutes after each show ends, until it is turned off. Off: a running show ends and full screen closes. Key 1 or Key 2 while it is on also asks "Periodic off?", answered by the same key again; yes turns it off and then does that key's job |
 | Key 6 | Exit the server app: a small "Exit?" box opens in the screen centre (only while full screen is open). Key 6 again exits; any other key cancels (that key does nothing else). A video or slide show is held while asking |
 
 Up, Right, Left, Enter, Key 5 and Key 6 are ignored while full screen is closed (in background mode, send Key 1 first to exit). In a slide show, Right after the last file ends it, and Key 2 starts it again from the first file. An uploaded file opens full screen and is shown, and it ends a slide show. Full screen closes after 5 minutes without a command, except during a slide show. While a Delete or Exit box is open, the next key only answers it: Key 6 on the Delete box cancels the delete, and Key 5 on the Exit box cancels the exit. In the windowed server the keyboard works like these keys too (arrows, Enter, F1-F6 = Key 1-6), and the Actions menu has Full Screen (Key 1) and Slide Show (Key 2).
