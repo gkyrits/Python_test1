@@ -16,7 +16,7 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
   - **Fotos tab:** **Path** picks a folder (saved to `server.opt`). **Next** shows the next file. **Delete** asks for confirmation and deletes it from disk. **Pause/Play** controls a video.
     - Pictures are drawn with Pillow. Videos are played with python-vlc inside the tab (VLC must be installed).
     - Files the client uploads are saved into this folder and shown when complete.
-  - **Actions menu:** Full Screen (like Key 1, F1), Slide Show (like Key 2, F2), Options (disabled, not done yet), Exit.
+  - **Actions menu:** Full Screen (like Key 1, F1), Slide Show (like Key 2, F2), Periodic Slide Show (like Key 3, F3), Options (disabled, not done yet), Exit.
   - **Keyboard:** the arrows, Enter and F1-F6 act like the TCP keys Up/Down/Left/Right/Enter and Key 1-6, in the main and full screen windows. In the Port, Packet and Path fields the arrows and Enter keep their usual job.
   - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. TCP keys, keyboard keys and the menu all use the key map below (Key 6 / F6 exits the app after asking, in full screen only). Key 5 opens a small (90x56) "Delete?" box in the screen centre; Key 5 again deletes, any other key cancels. On Linux the frameless window takes the keyboard focus back when another app has it.
   - **Command line:** `-start` starts the server at once. `-port <port>` sets the port; it isn't saved. `-back` (only with `-start`) runs without the window, and TCP keys drive the full screen view and a slide show (see Protocol). Ctrl+C and SIGTERM close the app cleanly.
@@ -47,7 +47,8 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
 | Enter (Enter) | Play/Pause; in a slide show it also holds a picture |
 | Key 5 (F5) | Deletes the file shown, after a "Delete?" box: Key 5 again deletes and shows the next file, any other key cancels. A video or slide show is held while asking |
 | Down (↓) | Closes full screen |
-| Key 2 (F2) | Slide show: every file in turn (pictures `SLIDE_MS` = 15 s, videos to their end), then closes full screen |
+| Key 2 (F2) | Slide show: every file in turn for `SLIDE_MS` = 10 s (a shorter video moves on at its end, a longer one is cut), then closes full screen. Enter holds a slide, and it keeps the time it had left |
+| Key 3 (F3) | Periodic slide show on/off, after a "Periodic on?/off?" box (Key 3 again = yes, any other key = no; full screen open or closed). On: a show now, then again `PERIODIC_MS` = 5 min after each show ends (however it ended). Off: a running show ends |
 | Key 6 (F6) | Exits the app, after an "Exit?" box: Key 6 again exits, any other key cancels. Only while full screen is open, in the window and in background mode |
 
 Up, Right, Left, Enter, Key 5 and Key 6 are ignored while full screen is closed. An upload opens full screen, shows the new file and ends a slide show (and closes a Delete/Exit box, saying no). While a box is open, the next key only answers it. Full screen closes after 5 min without a command (`FS_IDLE_MS`), except during a slide show.
@@ -123,7 +124,7 @@ The earlier `test_server_connection.py` is no longer in the folder. Testing for 
 
 9. **The test file is gone.** `test_server_connection.py` (untracked, already failing at the last review) is no longer in the folder. There is no automated test. A headless loopback transfer test that compares the received file with the source would cover the protocol.
 
-10. **New - background mode's file list goes stale.** The list of files is read at start, on **Path**, after an upload, and now when a slide show starts (Key 2).
+10. **New - background mode's file list goes stale.** The list of files is read at start, on **Path**, after an upload, and now when a slide show starts (Key 2, and each periodic show).
     - Outside a slide show, files added to or removed from the folder by other means are not seen.
     - A removed file makes `show_image` raise `FileNotFoundError` in `get_file_info` (a traceback, and the old picture stays). Right/Left then keep hitting it. The slide show skips such a file.
     - Fix: call `update_path_info()` when Key 1/Up opens full screen (keeping the current name), and skip a file that is gone.

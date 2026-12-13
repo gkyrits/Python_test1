@@ -48,8 +48,10 @@ class server_win:
     exit = False
     #background mode: close the full screen window after this long without a command
     FS_IDLE_MS = 5 * 60 * 1000
-    #slide show: how long each picture is shown (videos play to the end)
-    SLIDE_MS = 15 * 1000
+    #slide show: how long each picture or video is shown (a shorter video moves on at its end)
+    SLIDE_MS = 10 * 1000
+    #periodic slide show (CMD_KEY_3 / F3): wait this long after a show ends, then show again
+    PERIODIC_MS = 5 * 60 * 1000
     #slide show: a video that can't be played shows its error message this long
     SLIDE_ERROR_MS = 3 * 1000
     #full screen: raise the window again this often, over windows other apps open or raise
@@ -65,12 +67,17 @@ class server_win:
         #full screen delete confirmation (CMD_KEY_5): the next TCP key answers it
         self.confirm_win = None
         self.confirm_name = None       #the file it asks about
-        self.confirm_resume = None     #what to restart on "no": None, "video" or "slide"
-        self.confirm_action = None     #"delete" (KEY_5) or "exit" (KEY_6 / F6)
+        self.confirm_resume = None     #what to restart on "no": (video paused, slide time left ms or None)
+        self.confirm_action = None     #"delete" (KEY_5), "exit" (KEY_6 / F6) or "periodic" (KEY_3 / F3)
+        #periodic slide show (CMD_KEY_3): a slide show now, then again PERIODIC_MS after each one ends
+        self.periodic = False
+        self.periodic_timer = None
         #slide show (background, CMD_KEY_2): every file in turn, then close full screen
         self.slideshow = False
-        self.slide_timer = None        #moves to the next picture after SLIDE_MS
-        self.slide_paused = False      #a picture held with Enter
+        self.slide_timer = None        #moves to the next file after SLIDE_MS
+        self.slide_due = 0             #when slide_timer fires (time.monotonic())
+        self.slide_left = None         #ms left of a held slide (Enter or a confirmation box)
+        self.slide_paused = False      #held with Enter
         self.file_transf = None
         self.path_files = []
         self.file_idx = -1
@@ -100,6 +107,8 @@ class server_win:
                             command=lambda: self.on_key_received(socketwork.CMD_KEY_1, "menu"))
         actions.add_command(label="Slide Show", accelerator="F2",
                             command=lambda: self.on_key_received(socketwork.CMD_KEY_2, "menu"))
+        actions.add_command(label="Periodic Slide Show", accelerator="F3",
+                            command=lambda: self.on_key_received(socketwork.CMD_KEY_3, "menu"))
         actions.add_command(label="Options", state=tk.DISABLED)     #not done yet
         actions.add_separator()
         actions.add_command(label="Exit", command=self.on_close)
@@ -285,8 +294,11 @@ class server_win:
         #source: "tcp", "keyboard" or "menu" - all three use the same key map
         print(f"Key received ({source}): {key_code}")
         if self.confirm_win is not None:
-            #a Delete/Exit box takes the next key: KEY_5 / KEY_6 says yes, any other key no
-            if self.confirm_action == "exit":
+            #a Delete/Exit/Periodic box takes the next key: KEY_5 / KEY_6 / KEY_3 says yes,
+            #any other key no
+            if self.confirm_action == "periodic":
+                self.answer_periodic(key_code == socketwork.CMD_KEY_3)
+            elif self.confirm_action == "exit":
                 if key_code == socketwork.CMD_KEY_6:
                     #close the app (no key flashing on a destroyed window)
                     print("Exit confirmed")
@@ -299,6 +311,9 @@ class server_win:
         elif key_code == socketwork.CMD_KEY_6:
             #exit (TCP KEY_6 or F6, full screen only - window or background mode) - asks first
             self.ask_exit()
+        elif key_code == socketwork.CMD_KEY_3:
+            #periodic slide show on/off (full screen open or closed) - asks first
+            self.ask_periodic()
         else:
             self.fullscreen_key(key_code)
         if key_code == socketwork.CMD_KEY_UP:
@@ -708,17 +723,37 @@ class server_win:
         print("Exit the app? (KEY_6 = yes, any other key = no)")
 
 
+    def ask_periodic(self):
+        #periodic slide show on or off - full screen open or closed, window or background mode
+        if self.confirm_win is not None:
+            return
+        if self.periodic:
+            self._open_confirm("periodic", "Periodic\noff? 3 = yes")
+            print("Stop the periodic slide show? (KEY_3 = yes, any other key = no)")
+        else:
+            self._open_confirm("periodic", "Periodic\non? 3 = yes")
+            print("Start the periodic slide show? (KEY_3 = yes, any other key = no)")
+
+
+    def answer_periodic(self, yes):
+        if not yes:
+            self._cancel_confirm("Periodic slide show: no change")
+            return
+        self._close_confirm()
+        if self.periodic:
+            self.stop_periodic()
+        else:
+            self.start_periodic()
+
+
     def _open_confirm(self, action, text):
         self.confirm_action = action
         #hold everything while asking - a slide show must not move on to another file
-        self.confirm_resume = None
-        if self.video_playing and self.player is not None and self.player.get_state() == vlc.State.Playing:
+        video = self.video_playing and self.player is not None and self.player.get_state() == vlc.State.Playing
+        if video:
             self.player.set_pause(1)
             self.pause_btn.config(text="Play")
-            self.confirm_resume = "video"
-        elif self.slideshow and self.slide_timer is not None:
-            self._cancel_slide_timer()
-            self.confirm_resume = "slide"
+        self.confirm_resume = (video, self._hold_slide_timer())
         win = tk.Toplevel(self.root, bg="red")
         win.overrideredirect(True)          #no title bar (and over the full screen window on X11)
         if sys.platform == "win32":
@@ -759,14 +794,14 @@ class server_win:
 
     def _cancel_confirm(self, message):
         #"no": close the box and go on as before
-        resume = self.confirm_resume
+        video, slide_left = self.confirm_resume or (False, None)
         self._close_confirm()
         print(message)
-        if resume == "video" and self.video_playing and self.player is not None:
+        if video and self.video_playing and self.player is not None:
             self.player.set_pause(0)
             self.pause_btn.config(text="Pause")
-        elif resume == "slide" and self.slideshow:
-            self.slide_timer = self.root.after(self.SLIDE_MS, self._next_slide)
+        if slide_left is not None and self.slideshow:
+            self._start_slide_timer(slide_left)
 
 
     def _close_confirm(self):
@@ -832,15 +867,20 @@ class server_win:
 
 
     #----------------------------------------------------
-    # slide show (background, CMD_KEY_2)
+    # slide show (CMD_KEY_2 / F2): every file for SLIDE_MS, then close full screen.
+    # Periodic slide show (CMD_KEY_3 / F3): one now, then again PERIODIC_MS after each ends
     #----------------------------------------------------
     def start_slideshow(self):
         #(re)start from the first file
         self.stop_slideshow()
+        #a periodic show comes PERIODIC_MS after this one ends, not during it
+        self._cancel_periodic_timer()
         #read the folder again - files may have been added or removed since
         self.update_path_info()
         if not self.path_files:
             print("Slide show: no files")
+            if self.periodic:
+                self._schedule_periodic()
             return
         self.slideshow = True
         self._cancel_fs_timer()
@@ -851,14 +891,20 @@ class server_win:
 
 
     def stop_slideshow(self):
+        was_on = self.slideshow
         self._cancel_slide_timer()
         self.slideshow = False
         self.slide_paused = False
+        self.slide_left = None
+        #however it ended (last file, Down, Key 1, an upload...): the next periodic show
+        if was_on and self.periodic:
+            self._schedule_periodic()
 
 
     def _show_slide(self, idx):
         self._cancel_slide_timer()
         self.slide_paused = False
+        self.slide_left = None
         if idx >= len(self.path_files):
             #all shown - close full screen and wait for the next command
             print("Slide show finished")
@@ -871,10 +917,8 @@ class server_win:
             print(f"Slide show: can't show {self.path_files[idx]}: {e}")
             self.slide_timer = self.root.after(0, self._next_slide)
             return
-        if not self.video_playing:
-            #a picture (or a file that can't be shown): the next one after SLIDE_MS
-            self.slide_timer = self.root.after(self.SLIDE_MS, self._next_slide)
-        #a video: video_ended / video_error go on to the next one
+        #a picture or a video: the next one after SLIDE_MS (a shorter video: at its end)
+        self._start_slide_timer(self.SLIDE_MS)
 
 
     def _next_slide(self):
@@ -884,22 +928,77 @@ class server_win:
 
 
     def pause_slideshow(self):
-        if self.video_playing:
-            #the slide show waits for the video's end, so pausing the video pauses it too
-            self.pause_video()
-        elif self.slide_paused:
-            #go on - the picture gets its full time again
+        #Enter: hold the slide (and its video) / go on with the time it had left
+        if self.slide_paused:
             self.slide_paused = False
-            self.slide_timer = self.root.after(self.SLIDE_MS, self._next_slide)
+            if self.video_playing and self.player is not None and self.player.get_state() == vlc.State.Paused:
+                self.pause_video()
+            self._start_slide_timer(self.slide_left if self.slide_left is not None else self.SLIDE_MS)
         else:
-            self._cancel_slide_timer()
             self.slide_paused = True
+            if self.video_playing and self.player is not None and self.player.get_state() == vlc.State.Playing:
+                self.pause_video()
+            left = self._hold_slide_timer()
+            self.slide_left = left if left is not None else self.SLIDE_MS
+
+
+    def _start_slide_timer(self, ms):
+        self._cancel_slide_timer()
+        self.slide_left = None
+        self.slide_due = tm.monotonic() + ms / 1000
+        self.slide_timer = self.root.after(int(ms), self._next_slide)
+
+
+    def _hold_slide_timer(self):
+        #stop the slide timer; returns the ms it had left (None if it wasn't running)
+        if self.slide_timer is None:
+            return None
+        left = max(0, int((self.slide_due - tm.monotonic()) * 1000))
+        self._cancel_slide_timer()
+        return left
 
 
     def _cancel_slide_timer(self):
         if self.slide_timer is not None:
             self.root.after_cancel(self.slide_timer)
             self.slide_timer = None
+
+
+    def start_periodic(self):
+        self.periodic = True
+        print(f"Periodic slide show on: now, then every {self.PERIODIC_MS // 60000} min after each show")
+        self.start_slideshow()
+
+
+    def stop_periodic(self):
+        self.periodic = False
+        self._cancel_periodic_timer()
+        print("Periodic slide show off")
+        if self.slideshow:
+            self.close_fullscreen()     #ends the running show
+
+
+    def _schedule_periodic(self):
+        self._cancel_periodic_timer()
+        print(f"Next periodic slide show in {self.PERIODIC_MS // 60000} min")
+        self.periodic_timer = self.root.after(self.PERIODIC_MS, self._periodic_due)
+
+
+    def _periodic_due(self):
+        self.periodic_timer = None
+        if not self.periodic:
+            return
+        if self.confirm_win is not None or self.slideshow:
+            #busy (a box is waiting for an answer, or a show runs): try again shortly
+            self.periodic_timer = self.root.after(10 * 1000, self._periodic_due)
+            return
+        self.start_slideshow()
+
+
+    def _cancel_periodic_timer(self):
+        if self.periodic_timer is not None:
+            self.root.after_cancel(self.periodic_timer)
+            self.periodic_timer = None
 
 
     def _cancel_fs_timer(self):
@@ -1037,7 +1136,7 @@ class server_win:
         #keep the video frame; the button plays it again
         if self.video_playing:
             self.pause_btn.config(text="Play")
-            if self.slideshow:
+            if self.slideshow and not self.slide_paused:
                 self._next_slide()
 
 
@@ -1046,8 +1145,7 @@ class server_win:
             self.stop_video()
             self._canvas_message("Can't play this video")
             if self.slideshow:
-                self._cancel_slide_timer()
-                self.slide_timer = self.root.after(self.SLIDE_ERROR_MS, self._next_slide)
+                self._start_slide_timer(self.SLIDE_ERROR_MS)
 
 
     def on_close(self):
@@ -1055,6 +1153,8 @@ class server_win:
         if self.closing:
             return
         self.closing = True
+        self.periodic = False
+        self._cancel_periodic_timer()
         #stop VLC before Tk destroys the window it draws into
         self._cancel_fs_timer()
         self._cancel_keep_on_top()
@@ -1140,7 +1240,8 @@ def parse_args(argv=None):
     parser.add_argument("-back", action="store_true",
                         help="with -start: no window, wait for TCP commands "
                              "(KEY_1 open full screen, UP first file, RIGHT/LEFT next/previous, "
-                             "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_6 exit (both ask first); "
+                             "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_3 periodic slide show on/off, "
+                             "KEY_6 exit (5, 3, 6 ask first); "
                              "keyboard: arrows, Enter, F1-F6 = KEY_1-6)")
     return parser.parse_args(argv)
 
