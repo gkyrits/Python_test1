@@ -13,6 +13,7 @@ import pihatsense as sense4
 import simplegraph as plot
 import repository as repo
 import options as opt
+import profile as prof  #colors & fonts of the panels (our profile.py)
 import subprocess as proc
 import sys
 import os
@@ -112,6 +113,7 @@ class Gui:
         self.root.geometry(LCD_SIZE+'+0+0')
         opt.full_screen(self.root)
         self.root.config(cursor='cross')
+        prof.load(self.root)  #before the panels are built
         self.nightTime=False
         self.IPInfoFrm=None
         self.SensorFrm=None
@@ -420,31 +422,32 @@ class Gui:
      #-----------------------------------------------------------------------------
      def clock_panel(self,parent):
         #--panel datetime
-        datetm_bg = "light steel blue"
+        pf = prof.panel('clock')
+        datetm_bg = pf['bg']
         datetmfrm = tk.Frame(parent, bg=datetm_bg)
         #--panel clock        
-        clk_fg = "purple"
+        clk_fg = pf['time_fg']
         clkFrm = tk.Frame(datetmfrm, bg=datetm_bg, height=70)
-        self.clkMain_lbl = tk.Label(clkFrm, text="00:00", fg=clk_fg, bg=datetm_bg, font="Arial 60 bold")
+        self.clkMain_lbl = tk.Label(clkFrm, text="00:00", fg=clk_fg, bg=datetm_bg, font=pf['time_font'])
         self.clkMain_lbl.pack(side=tk.LEFT)
-        self.clkSec_lbl = tk.Label(clkFrm, text=":00", fg=clk_fg, bg=datetm_bg, font="Arial 30 bold")
+        self.clkSec_lbl = tk.Label(clkFrm, text=":00", fg=clk_fg, bg=datetm_bg, font=pf['seconds_font'])
         self.clkSec_lbl.pack(side=tk.LEFT, anchor=tk.S)
         clkFrm.pack(side=tk.TOP, fill=tk.X)
         clkFrm.pack_propagate(False) #enable Frame height=70
         #--panel date        
-        date_fg = "blue"
+        date_fg = pf['date_fg']
         dateFrm = tk.Frame(datetmfrm, bg=datetm_bg, height=40)
-        self.dateDay_lbl = tk.Label(dateFrm, text="01", fg=date_fg, bg=datetm_bg, font="Arial 40 bold")
+        self.dateDay_lbl = tk.Label(dateFrm, text="01", fg=date_fg, bg=datetm_bg, font=pf['day_font'])
         self.dateDay_lbl.pack(side=tk.LEFT)  
           #----sub panel day/month
         weekMonthFrm = tk.Frame(dateFrm, bg=datetm_bg)
-        self.dateWeek_lbl = tk.Label(weekMonthFrm, text="Monday", fg=date_fg, bg=datetm_bg, font="Arial 10 bold")
+        self.dateWeek_lbl = tk.Label(weekMonthFrm, text="Monday", fg=date_fg, bg=datetm_bg, font=pf['weekday_font'])
         self.dateWeek_lbl.pack(side=tk.TOP, anchor=tk.W)        
-        self.dateMonth_lbl = tk.Label(weekMonthFrm, text="January", fg=date_fg, bg=datetm_bg, font="Arial 16 bold")
+        self.dateMonth_lbl = tk.Label(weekMonthFrm, text="January", fg=date_fg, bg=datetm_bg, font=pf['month_font'])
         self.dateMonth_lbl.pack(side=tk.TOP, anchor=tk.W)
         weekMonthFrm.pack(side=tk.LEFT)
           #-------------------  
-        self.dateYear_lbl = tk.Label(dateFrm, text="2024", fg=date_fg, bg=datetm_bg, font="Arial 30 bold")
+        self.dateYear_lbl = tk.Label(dateFrm, text="2024", fg=date_fg, bg=datetm_bg, font=pf['year_font'])
         self.dateYear_lbl.pack(side=tk.LEFT, anchor=tk.S)          
         dateFrm.pack(side=tk.TOP, fill=tk.X, padx=2, pady=2)
         dateFrm.pack_propagate(False) #enable Frame height=40
@@ -455,14 +458,16 @@ class Gui:
      #-----------------------------------------------------------------------------
      #-----------------------------------------------------------------------------
      def ipInfo_panel(self,parent):
-        datetm_bg = "light steel blue"
-        lanLblFont="Arial 8 bold italic"
-        lanIpFont= "Arial 10 bold"
-        wanIPcol="green"
-        lanIPcol="SlateBlue4"
-        cpuLblFont="Arial 8"
-        cpuValFont="Arial 8 bold"
-        cpuCol="Blue4"        
+        pf = prof.panel('ipinfo')
+        datetm_bg = pf['bg']
+        lanLblFont=pf['ip_label_font']
+        lanIpFont= pf['ip_font']
+        wanIPcol=pf['wan_fg']
+        lanIPcol=pf['lan_fg']
+        cpuLblFont=pf['label_font']
+        cpuLblCol=pf['label_fg']
+        cpuValFont=pf['value_font']
+        cpuCol=pf['value_fg']        
         IPheight=30
         IPwidth=100
         self.IPInfoFrm = tk.Frame(parent, bg=datetm_bg)
@@ -477,7 +482,7 @@ class Gui:
         wanInfoFrm=tk.Frame(self.IPInfoFrm,bg=datetm_bg, height=IPheight, width=IPwidth)  
         wanLblFrm=tk.Frame(wanInfoFrm,bg=datetm_bg)  #'Wan:' and the Wi-Fi name right of it
         tk.Label(wanLblFrm,text="Wan:", bg=datetm_bg, fg=wanIPcol, font=lanLblFont, padx=0, borderwidth=0).pack(side=tk.LEFT, padx=(2,0))
-        self.wifiName = tk.Label(wanLblFrm,text="", bg=datetm_bg, fg="dark green", font=lanLblFont, padx=0, borderwidth=0)  #no gap after 'Wan:'
+        self.wifiName = tk.Label(wanLblFrm,text="", bg=datetm_bg, fg=pf['wifi_name_fg'], font=lanLblFont, padx=0, borderwidth=0)  #no gap after 'Wan:'
         self.wifiName.pack(side=tk.LEFT, padx=(0,2))
         wanLblFrm.pack(side=tk.TOP, anchor=tk.W)
         self.wanIp = tk.Label(wanInfoFrm,text="--.--.--.--", bg=datetm_bg, fg=wanIPcol, font=lanIpFont)
@@ -488,16 +493,16 @@ class Gui:
         cpuInfoFrm=tk.Frame(self.IPInfoFrm,bg=datetm_bg, width=IPwidth)
         for row in range(4): # 4 rows
             cpuInfoFrm.rowconfigure(row, weight=1) #resize grid height                
-        tk.Label(cpuInfoFrm,text="usage", bg=datetm_bg, font=cpuLblFont).grid(row=0, column=0, sticky=tk.W)
+        tk.Label(cpuInfoFrm,text="usage", bg=datetm_bg, fg=cpuLblCol, font=cpuLblFont).grid(row=0, column=0, sticky=tk.W)
         self.cpuUsage=tk.Label(cpuInfoFrm,text="--%", bg=datetm_bg, fg=cpuCol, font=cpuValFont)
         self.cpuUsage.grid(row=0, column=1, sticky=tk.W)
-        tk.Label(cpuInfoFrm,text="temper", bg=datetm_bg, font=cpuLblFont).grid(row=1, column=0, sticky=tk.W)
+        tk.Label(cpuInfoFrm,text="temper", bg=datetm_bg, fg=cpuLblCol, font=cpuLblFont).grid(row=1, column=0, sticky=tk.W)
         self.cpuTemp=tk.Label(cpuInfoFrm,text="--", bg=datetm_bg, fg=cpuCol, font=cpuValFont)
         self.cpuTemp.grid(row=1, column=1, sticky=tk.W)
-        tk.Label(cpuInfoFrm,text="Batt", bg=datetm_bg, font=cpuLblFont).grid(row=2, column=0, sticky=tk.W)
+        tk.Label(cpuInfoFrm,text="Batt", bg=datetm_bg, fg=cpuLblCol, font=cpuLblFont).grid(row=2, column=0, sticky=tk.W)
         self.Batt=tk.Label(cpuInfoFrm,text="--%", bg=datetm_bg, fg=cpuCol, font=cpuValFont)
         self.Batt.grid(row=2, column=1, sticky=tk.W)
-        tk.Label(cpuInfoFrm,text="curr", bg=datetm_bg, font=cpuLblFont).grid(row=3, column=0, sticky=tk.W)
+        tk.Label(cpuInfoFrm,text="curr", bg=datetm_bg, fg=cpuLblCol, font=cpuLblFont).grid(row=3, column=0, sticky=tk.W)
         self.Curr=tk.Label(cpuInfoFrm,text="-.---", bg=datetm_bg, fg=cpuCol, font=cpuValFont)
         self.Curr.grid(row=3, column=1, sticky=tk.W)
         cpuInfoFrm.pack(side=tk.TOP, anchor=tk.W,pady=4)   
@@ -507,11 +512,13 @@ class Gui:
 
 
      def senseInfo_panel(self,parent):
-        sense_bg = "light steel blue"        
-        tempLblCol= "SlateBlue4"
-        temperCol="purple"
-        humidCol="dark green"
-        altitCol="blue1" 
+        pf = prof.panel('sensor')
+        sense_bg = pf['bg']        
+        tempLblCol= pf['label_fg']
+        temperCol=pf['temper_fg']
+        humidCol=pf['humid_fg']
+        pressCol=pf['pressure_fg']
+        altitCol=pf['altitude_fg'] 
         sense_txt='SENSOR '+str(self.sense_id)
         if self.sense_id==3:
             rows=7
@@ -521,27 +528,27 @@ class Gui:
         #---SensorFrm        
         for row in range(rows):
             self.SensorFrm.rowconfigure(row, weight=1) #resize grid height
-        self.room_sensor = tk.Label(self.SensorFrm,text=sense_txt, bg=sense_bg, fg="blue", font="Arial 7")
+        self.room_sensor = tk.Label(self.SensorFrm,text=sense_txt, bg=sense_bg, fg=pf['title_fg'], font=pf['title_font'])
         self.room_sensor.grid(row=0)
-        tk.Label(self.SensorFrm,text=temper_lst[lang], bg=sense_bg, fg=tempLblCol, font="Arial 8 bold").grid(row=1, sticky=tk.W)
+        tk.Label(self.SensorFrm,text=temper_lst[lang], bg=sense_bg, fg=tempLblCol, font=pf['label_font']).grid(row=1, sticky=tk.W)
         #-temper frame
         temperFrm=tk.Frame(self.SensorFrm,bg=sense_bg)
-        tk.Label(temperFrm, text=" ", fg=temperCol,  bg=sense_bg, font="Arial 20 bold").pack(side=tk.LEFT)
-        self.room_temper=tk.Label(temperFrm, text="--.-", fg=temperCol,  bg=sense_bg, font="Arial 20 bold")
+        tk.Label(temperFrm, text=" ", fg=temperCol,  bg=sense_bg, font=pf['temper_font']).pack(side=tk.LEFT)
+        self.room_temper=tk.Label(temperFrm, text="--.-", fg=temperCol,  bg=sense_bg, font=pf['temper_font'])
         self.room_temper.pack(side=tk.LEFT)
-        tk.Label(temperFrm, text="°C", fg=temperCol,  bg=sense_bg, font="Arial 12 bold").pack(side=tk.TOP)
+        tk.Label(temperFrm, text="°C", fg=temperCol,  bg=sense_bg, font=pf['unit_font']).pack(side=tk.TOP)
         temperFrm.grid(row=2, sticky=tk.E)
         if (self.sense_id==1) or (self.sense_id==2):
             #-Humidity
-            tk.Label(self.SensorFrm,text=humidity_lst[lang], bg=sense_bg, fg=tempLblCol, font="Arial 8 bold").grid(row=3, sticky=tk.W)
-            self.room_humid=tk.Label(self.SensorFrm,text="--%", bg=sense_bg, fg=humidCol, font="Arial 14 bold")
+            tk.Label(self.SensorFrm,text=humidity_lst[lang], bg=sense_bg, fg=tempLblCol, font=pf['label_font']).grid(row=3, sticky=tk.W)
+            self.room_humid=tk.Label(self.SensorFrm,text="--%", bg=sense_bg, fg=humidCol, font=pf['humid_font'])
             self.room_humid.grid(row=4, sticky=tk.E)
         elif self.sense_id==3:
-            tk.Label(self.SensorFrm,text=pressure_lst[lang], bg=sense_bg, fg=tempLblCol, font="Arial 8 bold").grid(row=3, sticky=tk.W)
-            self.room_press=tk.Label(self.SensorFrm,text="----.- hPa", bg=sense_bg, fg=humidCol, font="Arial 10 bold")
+            tk.Label(self.SensorFrm,text=pressure_lst[lang], bg=sense_bg, fg=tempLblCol, font=pf['label_font']).grid(row=3, sticky=tk.W)
+            self.room_press=tk.Label(self.SensorFrm,text="----.- hPa", bg=sense_bg, fg=pressCol, font=pf['pressure_font'])
             self.room_press.grid(row=4, sticky=tk.E)
-            tk.Label(self.SensorFrm,text=altitude_lst[lang], bg=sense_bg, fg=tempLblCol, font="Arial 8 bold").grid(row=5, sticky=tk.W)
-            self.room_altit=tk.Label(self.SensorFrm,text="- m", bg=sense_bg, fg=altitCol, font="Arial 10 bold")
+            tk.Label(self.SensorFrm,text=altitude_lst[lang], bg=sense_bg, fg=tempLblCol, font=pf['label_font']).grid(row=5, sticky=tk.W)
+            self.room_altit=tk.Label(self.SensorFrm,text="- m", bg=sense_bg, fg=altitCol, font=pf['altitude_font'])
             self.room_altit.grid(row=6, sticky=tk.E)            
         #--close panel SensorFrm
         self.SensorFrm.pack(side=tk.LEFT, padx=self.pnlPad, pady=self.pnlPad, fill=tk.BOTH, expand=tk.YES) 
@@ -610,10 +617,12 @@ class Gui:
      #-----------------------------------------------------------------------------
      #----------------------------------------------------------------------------- 
      def weather_panel(self,parent):                
-        wthr_bg = "light steel blue"        
-        temperCol="red"  
-        humidCol="red4"
-        infoCol="blue" 
+        pf = prof.panel('weather')
+        wthr_bg = pf['bg']        
+        temperCol=pf['temper_fg']  
+        humidCol=pf['humid_fg']
+        infoCol=pf['value_fg']
+        lblCol=pf['label_fg'] 
         self.img = tk.PhotoImage(file=os.path.join(BASE_DIR,'icons','13.png'))        
         self.wthrFrm=tk.Frame(parent,bg=wthr_bg)
         for row in range(7): # 7 rows
@@ -622,15 +631,15 @@ class Gui:
         for row in range(3,7): #feels like, humidity, pressure, wind: same height
             self.wthrFrm.rowconfigure(row, weight=1, uniform='wthr_info')
 
-        self.wthr_descript=tk.Label(self.wthrFrm, text="Clear Sky", fg="blue", bg=wthr_bg, font="Arial 10 bold", anchor=tk.W)
+        self.wthr_descript=tk.Label(self.wthrFrm, text="Clear Sky", fg=pf['descript_fg'], bg=wthr_bg, font=pf['descript_font'], anchor=tk.W)
         self.wthr_descript.grid(row=0, columnspan=4, sticky=tk.W)
         
         temperFrm=tk.Frame(self.wthrFrm,bg=wthr_bg)
-        self.wthr_temper=tk.Label(temperFrm, text="24", fg=temperCol,  bg=wthr_bg, font="Arial 20 bold", pady=0)
+        self.wthr_temper=tk.Label(temperFrm, text="24", fg=temperCol,  bg=wthr_bg, font=pf['temper_font'], pady=0)
         self.wthr_temper.pack(side=tk.LEFT)
-        tk.Label(temperFrm, text="°C", fg=temperCol,  bg=wthr_bg, font="Arial 12 bold").pack(side=tk.TOP)
+        tk.Label(temperFrm, text="°C", fg=temperCol,  bg=wthr_bg, font=pf['unit_font']).pack(side=tk.TOP)
         temperFrm.grid(row=1, columnspan=2, sticky=tk.SW)  #bottom of its row, close to the place
-        self.wthr_place=tk.Label(self.wthrFrm, text="", fg="dark green", bg=wthr_bg, font="Arial 9 bold", anchor=tk.W, pady=0)
+        self.wthr_place=tk.Label(self.wthrFrm, text="", fg=pf['place_fg'], bg=wthr_bg, font=pf['place_font'], anchor=tk.W, pady=0)
         self.wthr_place.grid(row=2, columnspan=2, sticky=tk.NW)  #top of its row, close to the temperature
         self.wthr_place_show()
 
@@ -640,34 +649,37 @@ class Gui:
         #(label, texts per language), changed by options_changed()
         self.wthr_lang_lbls=[]
         for row,txt_lst in ((3,feel_lst),(4,humidity_lst),(5,pressure_lst),(6,wind_lst)):
-            lbl=tk.Label(self.wthrFrm, text=txt_lst[lang], bg=wthr_bg, font="Arial 8")
+            lbl=tk.Label(self.wthrFrm, text=txt_lst[lang], bg=wthr_bg, fg=lblCol, font=pf['label_font'])
             lbl.grid(row=row, sticky=tk.W)
             self.wthr_lang_lbls.append((lbl,txt_lst))
 
-        self.wthr_like=tk.Label(self.wthrFrm, text="23°C",  fg=infoCol, bg=wthr_bg, font="Arial 8 bold")
+        self.wthr_like=tk.Label(self.wthrFrm, text="23°C",  fg=infoCol, bg=wthr_bg, font=pf['value_font'])
         self.wthr_like.grid(row=3, column=1, sticky=tk.W)
-        self.wthr_humid=tk.Label(self.wthrFrm, text="36%",  bg=wthr_bg, fg=humidCol, font="Arial 9 bold")
+        self.wthr_humid=tk.Label(self.wthrFrm, text="36%",  bg=wthr_bg, fg=humidCol, font=pf['humid_font'])
         self.wthr_humid.grid(row=4, column=1, sticky=tk.W)
-        self.wthr_press=tk.Label(self.wthrFrm, text="1024 hPa",  bg=wthr_bg, fg=infoCol, font="Arial 8 bold")
+        self.wthr_press=tk.Label(self.wthrFrm, text="1024 hPa",  bg=wthr_bg, fg=infoCol, font=pf['value_font'])
         self.wthr_press.grid(row=5, column=1,  columnspan=2, sticky=tk.W)
-        self.wthr_wind=tk.Label(self.wthrFrm, text="2.7 m/s",  bg=wthr_bg, fg=infoCol, font="Arial 8 bold")
+        self.wthr_wind=tk.Label(self.wthrFrm, text="2.7 m/s",  bg=wthr_bg, fg=infoCol, font=pf['value_font'])
         self.wthr_wind.grid(row=6, column=1,  sticky=tk.W)
-        self.wthr_windDir=tk.Label(self.wthrFrm, text="NA",  bg=wthr_bg, fg=infoCol, font="Arial 8 bold")
+        self.wthr_windDir=tk.Label(self.wthrFrm, text="NA",  bg=wthr_bg, fg=infoCol, font=pf['value_font'])
         self.wthr_windDir.grid(row=6, column=2,  sticky=tk.W)        
 
-        self.wthr_count=tk.Label(self.wthrFrm, text="4",  bg=wthr_bg, font="Arial 8 bold")
+        self.wthr_count=tk.Label(self.wthrFrm, text="4",  bg=wthr_bg, fg=lblCol, font=pf['count_font'])
         self.wthr_count.grid(row=6, column=3,  sticky=tk.E) 
-        self.wthr_id=tk.Label(self.wthrFrm, text="800",  bg=wthr_bg, font="Arial 6 bold")
+        self.wthr_id=tk.Label(self.wthrFrm, text="800",  bg=wthr_bg, fg=lblCol, font=pf['id_font'])
         self.wthr_id.grid(row=5, column=3,  sticky=tk.E)
 
         self.wthrFrm.pack(side=tk.LEFT, padx=self.pnlPad, pady=self.pnlPad, fill=tk.BOTH, expand=tk.YES)
 
 
      def forecast_print(self,parent,prnt_bg,info,day):
-        temperCol="purple"
-        humidCol="dark green"
-        windCol="green"
-        pressCol="blue"
+        pf = prof.panel('forecast')
+        temperCol=pf['temper_fg']
+        humidCol=pf['humid_fg']
+        windCol=pf['wind_fg']
+        pressCol=pf['pressure_fg']
+        lblCol=pf['label_fg']
+        lblFont=pf['label_font']
         #for x in range(6):
         #    info_rng=forecast_find_day(info,x)
         #    print(info_rng)
@@ -693,17 +705,17 @@ class Gui:
             daytxt= tomorrow_lst[lang]+' '+daytxt
         else:
             daytxt='(+'+str(rel_day)+') '+daytxt
-        tk.Label(parent, text=daytxt, bg=prnt_bg, fg=pressCol, font="Arial 8 bold").grid(row=0, columnspan=nslots+1)
-        tk.Label(parent, text='Hr',     bg=prnt_bg, font="Arial 8").grid(row=1, sticky=tk.W)
-        #tk.Label(parent, text='Icon',     bg=prnt_bg, font="Arial 8").grid(row=2, sticky=tk.W)
-        tk.Label(parent, text='°C',   bg=prnt_bg, font="Arial 8").grid(row=3, sticky=tk.W)
-        tk.Label(parent, text='%', bg=prnt_bg, font="Arial 8").grid(row=4, sticky=tk.W)
-        tk.Label(parent, text='hPa', bg=prnt_bg, font="Arial 8").grid(row=5, sticky=tk.W)
-        tk.Label(parent, text='m/s',     bg=prnt_bg, font="Arial 8").grid(row=6, sticky=tk.W)
+        tk.Label(parent, text=daytxt, bg=prnt_bg, fg=pf['title_fg'], font=pf['title_font']).grid(row=0, columnspan=nslots+1)
+        tk.Label(parent, text='Hr',     bg=prnt_bg, fg=lblCol, font=lblFont).grid(row=1, sticky=tk.W)
+        #tk.Label(parent, text='Icon',     bg=prnt_bg, fg=lblCol, font=lblFont).grid(row=2, sticky=tk.W)
+        tk.Label(parent, text='°C',   bg=prnt_bg, fg=lblCol, font=lblFont).grid(row=3, sticky=tk.W)
+        tk.Label(parent, text='%', bg=prnt_bg, fg=lblCol, font=lblFont).grid(row=4, sticky=tk.W)
+        tk.Label(parent, text='hPa', bg=prnt_bg, fg=lblCol, font=lblFont).grid(row=5, sticky=tk.W)
+        tk.Label(parent, text='m/s',     bg=prnt_bg, fg=lblCol, font=lblFont).grid(row=6, sticky=tk.W)
         for idx in range(info_rng[0],info_rng[1]):
             col=idx-info_rng[0]
             hour = info['List'][idx]['Hour']+':'
-            tk.Label(parent, text=hour,  bg=prnt_bg, font="Arial 8").grid(row=1, column=col+1)
+            tk.Label(parent, text=hour,  bg=prnt_bg, fg=lblCol, font=lblFont).grid(row=1, column=col+1)
             icon_num=icon_map_day.get(info['List'][idx]['Id'],ICON_UNKNOWN)
             if (hour>='20:') or (hour<='06:'):
                 if icon_num in icon_night_map.keys():
@@ -717,14 +729,14 @@ class Gui:
             if idx==info_rng[1]-1:
                 self.frcstForw=imgLbl    
             temper='{:.1f}'.format(info['List'][idx]['Temper'])
-            tk.Label(parent, text=temper,  bg=prnt_bg, fg=temperCol, font="Arial 8 bold").grid(row=3, column=col+1, sticky=tk.W)
+            tk.Label(parent, text=temper,  bg=prnt_bg, fg=temperCol, font=pf['temper_font']).grid(row=3, column=col+1, sticky=tk.W)
             humid='{}'.format(info['List'][idx]['Humidity'])
-            tk.Label(parent, text=humid,  bg=prnt_bg, fg=humidCol, font="Arial 8 bold").grid(row=4, column=col+1, sticky=tk.W)
+            tk.Label(parent, text=humid,  bg=prnt_bg, fg=humidCol, font=pf['humid_font']).grid(row=4, column=col+1, sticky=tk.W)
             press='{}'.format(info['List'][idx]['Pressure'])
-            tk.Label(parent, text=press,  bg=prnt_bg, fg=pressCol, font="Arial 8").grid(row=5, column=col+1, sticky=tk.W)
+            tk.Label(parent, text=press,  bg=prnt_bg, fg=pressCol, font=pf['pressure_font']).grid(row=5, column=col+1, sticky=tk.W)
             wind='{:.1f}'.format(info['List'][idx]['Wind'])
             windDeg=get_windDir(info['List'][idx]['WindDeg'])
-            tk.Label(parent, text=wind+windDeg, bg=prnt_bg, fg=windCol, font="Arial 8").grid(row=6, column=col+1, sticky=tk.W)
+            tk.Label(parent, text=wind+windDeg, bg=prnt_bg, fg=windCol, font=pf['wind_font']).grid(row=6, column=col+1, sticky=tk.W)
 
 
      def forcast_next_event(self,forw):
@@ -755,7 +767,7 @@ class Gui:
 
 
      def forecast_panel(self,parent,info):
-        wthr_bg = "light steel blue"
+        wthr_bg = prof.panel('forecast')['bg']
         self.forcstFrm=tk.Frame(parent,bg=wthr_bg)        
         self.forecast_print(self.forcstFrm,wthr_bg,info,self.frcst_day)
         self.forcstFrm.pack(side=tk.LEFT, padx=self.pnlPad, pady=self.pnlPad, fill=tk.BOTH, expand=tk.YES)
@@ -815,7 +827,6 @@ class Gui:
         #----------------------
         #  panel buttons left
         #----------------------
-        win_col = "light yellow"
         btn_col = "sky blue"
         self.pnlButton =  tk.Frame(self.root, bg=btn_col, width=20, padx=1)
         self.keys_panel(self.pnlButton)
@@ -830,7 +841,7 @@ class Gui:
         #----------------
         #  panel right
         #----------------
-        pnlClock =  tk.Frame(self.root, bg=win_col, relief=tk.GROOVE, borderwidth=2)
+        pnlClock =  tk.Frame(self.root, bg=prof.panel('clock')['border'], relief=tk.GROOVE, borderwidth=2)
         self.clock_panel(pnlClock)
         pnlClock.pack(side=tk.TOP, fill=tk.X)
         bind_tree(pnlClock,'<Button-1>',self.clockPanel_dblClick)
@@ -840,13 +851,13 @@ class Gui:
         #----------------
         pnlBottom = tk.Frame(self.root)
         #--panel Senseinfo
-        self.pnlSenseInfo = tk.Frame(pnlBottom, bg=win_col, relief=tk.GROOVE, borderwidth=2)
+        self.pnlSenseInfo = tk.Frame(pnlBottom, bg=prof.panel('sensor')['border'], relief=tk.GROOVE, borderwidth=2)
         self.sensePanel_nextShow()
         self.pnlSenseInfo.pack(side=tk.LEFT, fill=tk.BOTH, expand=tk.YES, anchor=tk.W)
         bind_tree(self.pnlSenseInfo,'<Button-1>',self.sensePanel_dblClick)
 
         #--panel Weather
-        self.weatherFrm = tk.Frame(pnlBottom, bg=win_col, relief=tk.GROOVE, borderwidth=2)
+        self.weatherFrm = tk.Frame(pnlBottom, bg=prof.panel('weather')['border'], relief=tk.GROOVE, borderwidth=2)
         self.weather_panel(self.weatherFrm)
         self.weatherFrm.pack(side=tk.LEFT, fill=tk.BOTH, expand=tk.YES, anchor=tk.W)
         bind_tree(self.weatherFrm,'<Button-1>',self.weatherPanel_dblClick)

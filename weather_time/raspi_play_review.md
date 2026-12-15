@@ -20,6 +20,8 @@ A Tkinter dashboard sized for a 320x240 Raspberry Pi LCD:
 - **On Windows** (no daemon) it also runs `sensor_server` in a background thread so the repository is still updated, and stops it on exit.
 - Disables the X screensaver/DPMS while running.
 
+**Colors and fonts** of the main panels live in `profile.json`, one section per panel: `clock`, `sensor`, `ipinfo`, `weather`, `forecast`. `profile.py` loads it once at startup, so restart after editing. A wrong or missing item falls back to its default (`DEFAULTS` in profile.py) with a message on the terminal; a deleted file is created again. The name `profile.py` hides Python's standard `profile` module, so `python -m cProfile` does not work from this folder.
+
 **Settings** shared by the screens live in `options.py`: `LCD_SIZE`, `FULL_SCREEN` (1 on the Pi, 0 on Windows for a normal window), `LANG` (EN/GR), the weather `locations` (`{id: {name, lat, lon}}`) with the selected `LOCATION` and `get_location()`, the `SENSE1/2/3_EN` switches and the per-sensor offsets, plus `center_form()`, `wait_msg()`, `full_screen()` (frameless window) and `grab_keyboard()` (a frameless window gets no keys from the window manager on the Pi, so the options form grabs the keyboard while open).
 
 **Saved settings:** the language, the locations and the selected one, the enable switches and the offsets are saved to `weather_time/options.json` (git-ignored, written via a temp file) and loaded at import. raspi_play and sensor_server call `opt.reload_if_changed()` before each sensor read, so a change made in the form reaches sensor_server within one sensor period. JSON keeps the location ids as strings; `load()` turns them back into ints and checks every location. weather.py reads the selected location on every request (`get_weather_info()`/`get_forecast_info()` with no lat/lon), and sends `LANG` as the OpenWeatherMap language. Offsets are added inside each sensor driver, so they are already in the logged values; for the Sense HAT the altitude is computed from the corrected pressure. Humidity is clamped to 0-100 % after the offset.
@@ -48,15 +50,16 @@ journalctl -u sensor_server -f
 
 | Piece | Where |
 |---|---|
-| Helpers: month/weekday names, wind direction, forecast day split | raspi_play.py:53-105 |
-| `Gui` class: panels, click handlers, update_* setters, `post()` queue to the Tk thread, `options_changed()` | raspi_play.py:108-854 |
-| Clock thread (1 s) | raspi_play.py:857-877 |
-| Weather thread (120 s) | raspi_play.py:880-919 |
-| Sensor thread (60 s), enabled sensors only, + sea-pressure sync, display only | raspi_play.py:922-1010 |
-| CPU/IP/battery thread (5 s) | raspi_play.py:1013-1052 |
-| GPIO keys | raspi_play.py:1058-1071 |
-| Main: start threads (plus sensor_server thread on Windows), mainloop, cleanup | raspi_play.py:1087-1131 |
+| Helpers: month/weekday names, wind direction, forecast day split | raspi_play.py:54-106 |
+| `Gui` class: panels, click handlers, update_* setters, `post()` queue to the Tk thread, `options_changed()` | raspi_play.py:109-865 |
+| Clock thread (1 s) | raspi_play.py:868-888 |
+| Weather thread (120 s) | raspi_play.py:891-930 |
+| Sensor thread (60 s), enabled sensors only, + sea-pressure sync, display only | raspi_play.py:933-1021 |
+| CPU/IP/battery thread (5 s) | raspi_play.py:1024-1063 |
+| GPIO keys | raspi_play.py:1069-1082 |
+| Main: start threads (plus sensor_server thread on Windows), mainloop, cleanup | raspi_play.py:1098-1142 |
 | Shared settings, locations + `get_location()`, options.json save/load, popups, full screen, keyboard grab | options.py |
+| Panel colors and fonts: defaults, load and check of profile.json | profile.py |
 | Logging: weather poll + web log, enabled sensors, poll loop | sensor_server.py:33-97 |
 | Menu (exit / graph) and startup options | sensor_server.py:100-156 |
 | systemd unit | sensor_server.service |
@@ -127,5 +130,5 @@ Found and fixed in the 2026-12-15 pass, tested on Windows with test data (28 wit
 - Importing `repository` now opens the Sense HAT (via `pihatsense.exist()`), so every program that only reads the log, such as a standalone graph, also initialises the HAT. Harmless, but a lazy check would avoid it.
 - Global `exit` in raspi_play.py shadows the built-in; a `threading.Event` (as in sensor_server.py) would also let threads stop immediately.
 - The clock thread sleeps a fixed 1 s, so seconds occasionally skip; scheduling with `root.after` aligned to the next second would fix it.
-- `update_battery` (raspi_play.py:348) treats exactly 0 % as "no battery" and blanks the fields.
+- `update_battery` (raspi_play.py:350) treats exactly 0 % as "no battery" and blanks the fields.
 - Debug `print`s fire on every hover and sensor update.
