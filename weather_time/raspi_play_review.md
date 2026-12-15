@@ -1,6 +1,6 @@
 # raspi_play.py review
 
-Review of `weather_time/raspi_play.py` and the modules it uses. First written 2026-09-27 on branch `ai_work`; last updated 2026-10-04 for branch `claude_work` at commit 548e55c (Options tab with language and weather locations, settings applied without restart, place in the weather panel).
+Review of `weather_time/raspi_play.py` and the modules it uses. First written 2026-09-27 on branch `ai_work`; last updated 2026-12-15 for branch `develop` at commit 3d6a44c plus the fixes 23-29 below (changes since 548e55c: Show Place and Window Frame options, Wi-Fi name, windows open over the main window, button panel hides after 1 s).
 
 ## What it does
 
@@ -14,6 +14,7 @@ A Tkinter dashboard sized for a 320x240 Raspberry Pi LCD:
   - **Sensors:** an Enable frame (S1/S2/S3 switches) and an Offset frame (a calibration offset per sensor value).
   - **Options:** a Language frame (EN/GR checkbuttons, one choice) and a Location frame (combobox of saved locations, Name/Lat/Lon entries, Add and Del). Add with a new name creates a location; with an existing name (case ignored) it only updates that location's lat/lon. Del keeps at least one.
   - Ok checks every value in all tabs first (bad ones turn pink, the form stays open and nothing changes), then stores all tabs and saves `options.json` once. Ok and Cancel release the keyboard grab before closing. The third tab is still a placeholder.
+  - **Also in the Options tab:** Show Place (place name in the weather panel) and, in an Appearance frame, Window Frame (title bar on a Linux screen bigger than the LCD, after restart).
   - **Applied without restart** (`Gui.options_changed()`): a disabled sensor on screen moves to the next one; a new language relabels the weather and sensor panels (month/weekday on the next clock tick, the forecast table when next shown); a new language or location makes the weather thread fetch at once (`wthr_refresh`).
 - Polls the sensors every 60 s and the weather every 120 s for display, and pushes the web pressure into the barometer as sea-level reference. It works on its own; it does not write the repository.
 - **On Windows** (no daemon) it also runs `sensor_server` in a background thread so the repository is still updated, and stops it on exit.
@@ -48,13 +49,13 @@ journalctl -u sensor_server -f
 | Piece | Where |
 |---|---|
 | Helpers: month/weekday names, wind direction, forecast day split | raspi_play.py:53-105 |
-| `Gui` class: panels, click handlers, update_* setters, `post()` queue to the Tk thread, `options_changed()` | raspi_play.py:108-792 |
-| Clock thread (1 s) | raspi_play.py:794-815 |
-| Weather thread (120 s) | raspi_play.py:817-857 |
-| Sensor thread (60 s), enabled sensors only, + sea-pressure sync, display only | raspi_play.py:859-948 |
-| CPU/IP/battery thread (5 s) | raspi_play.py:950-988 |
-| GPIO keys | raspi_play.py:994-1008 |
-| Main: start threads (plus sensor_server thread on Windows), mainloop, cleanup | raspi_play.py:1023-1067 |
+| `Gui` class: panels, click handlers, update_* setters, `post()` queue to the Tk thread, `options_changed()` | raspi_play.py:108-854 |
+| Clock thread (1 s) | raspi_play.py:857-877 |
+| Weather thread (120 s) | raspi_play.py:880-919 |
+| Sensor thread (60 s), enabled sensors only, + sea-pressure sync, display only | raspi_play.py:922-1010 |
+| CPU/IP/battery thread (5 s) | raspi_play.py:1013-1052 |
+| GPIO keys | raspi_play.py:1058-1071 |
+| Main: start threads (plus sensor_server thread on Windows), mainloop, cleanup | raspi_play.py:1087-1131 |
 | Shared settings, locations + `get_location()`, options.json save/load, popups, full screen, keyboard grab | options.py |
 | Logging: weather poll + web log, enabled sensors, poll loop | sensor_server.py:33-97 |
 | Menu (exit / graph) and startup options | sensor_server.py:100-156 |
@@ -80,7 +81,7 @@ All worker threads (and the GPIO key callbacks) hand GUI updates to `Gui.post()`
 8. **GPIO keys disabled, Sense HAT flag hard-coded, 1 s sleep in the graph.** Fixed in your commits: `register_keys()` runs (and catches gpiozero errors), `USE_PI_SENSE_HAT` is auto-detected, and the graph no longer sleeps.
 9. **Every sensor read on every cycle.** Fixed in your commits: raspi_play and sensor_server now read only the enabled sensors, and only the Sense HAT or the AHT10/MPL3115 set, not both.
 10. **raspi_play wouldn't start without Pmw.** `optionform` is now imported inside `option_window()`; without Pmw only key 2 fails.
-11. **Duplicate keys in `icon_map_day`, `KeyError` on unknown ids.** Dead duplicates removed (600 and 612 still show icon 24); an unknown id (e.g. Meteosource `Id=0`) shows icon 13.
+11. **Duplicate keys in `icon_map_day`, `KeyError` on unknown ids.** Dead duplicates removed (600 and 612 still show icon 24); an unknown id (e.g. Meteosource `Id=0`) shows icon 1 (`ICON_UNKNOWN`).
 12. **Graph only read the current month's file.** `load_info_binary()` also reads earlier month files the time range reaches, so the 24 h graph is full on the 1st.
 13. **Graph hid or zeroed history using today's switches.** Stored values are returned as they are; `parce_info()` treats an all-zero sensor block (and pressure 0) as no reading and `fill_missing()` repeats the previous value.
 14. **Panel kept showing a sensor that was just disabled.** Closing the options form checks the shown sensor and moves to the next one.
@@ -91,13 +92,31 @@ All worker threads (and the GPIO key callbacks) hand GUI updates to `Gui.post()`
 18. **Meteosource used the fixed location.** `get_meteo_weather_info()` wrote lat/lon into `open_param`; it now sets `meteo_param`.
 19. **JSON turned location ids into strings.** `options.load()` makes them ints again, so `locations[LOCATION]` still works after a reload.
 20. **Cancel after a failed Ok kept half the changes.** Each tab's check now returns a store function (or None if a value is wrong) and changes nothing; Ok stores the tabs only when all are valid, so Cancel leaves `options` as it was.
+21. **Forecast `IndexError` on the DST-end day.** That day has 9 slots; the table now sizes itself to the day's slots (391fd11).
+22. **Sensor panel moved to the next sensor after the forecast.** It now returns to the view shown before (3c35468).
+
+Found and fixed in the 2026-12-15 pass, tested on Windows with test data (28 with a fake `nmcli`, the MPL3115 part of 29 with a fake I2C bus, its battery part not tested; nothing on the Pi yet):
+
+23. **The graph froze after a real jump.** A value too far from the previous one was replaced by it, and the next record was compared with the replaced value, so a lasting change (new location, new offset, gap in the log) was never drawn. `filter_jump()` in simplegraph.py still drops a single spike but accepts the second reading near the new level. A web record of all zeros (no weather request succeeded yet) now counts as no reading.
+24. **The button panel could hide under the finger** (since 3d6a44c). Leaving through a button gives two `<Leave>` events and the first hide timer was never cancelled. Only one timer is kept now.
+25. **No way back from a forecast day with one slot.** Its only icon now goes back on the last day, forward on the others.
+26. **Panels were hidden but never destroyed.** The forecast, sensor and IP frames are destroyed when they close (10 forecasts used to leave 640 widgets behind); late updates for a closed IP panel are ignored.
+27. **A missing or failed sensor showed 0.0 °C / 0.0 %.** All zeros now shows as `--.-`.
+28. **`nmcli` could scan for networks every 5 s.** It runs with `--rescan no`, and the Wi-Fi name is cached for 30 s.
+29. **Negative readings decoded wrongly.** Sign handling added for the MPL3115 temperature, and 65536 instead of 65535 for its altitude and for the INA219 values in battery.py.
 
 ### Still open
 
-1. **API keys and a password are public.** `weather.py:5,19,29` holds an OpenWeatherMap key, a Meteosource key and an account password in a comment, and `github.com/gkyrits/Python_test1` is public. Rotate both keys and change the password, then load keys from an untracked config file or environment variable. Removing them from the file does not remove them from git history.
+1. **API keys and a password are public.** `weather.py:5,19,29` (and the keys again in `openweather_test.py:7` and `meteosource_test.py:7`) holds an OpenWeatherMap key, a Meteosource key and an account password in a comment, and `github.com/gkyrits/Python_test1` is public. Rotate both keys and change the password, then load keys from an untracked config file or environment variable. Removing them from the file does not remove them from git history.
 2. **Two readers of the same sensors.** raspi_play and sensor_server both poll I2C. The MPL3115 read is a multi-step sequence with 1 s pauses, so simultaneous reads could occasionally interleave and give a wrong value. The Sense HAT is less affected. On Windows both also call the weather site (two requests every 2 minutes, fine for the free plan).
 
 ## Smaller improvements
+
+- `nan` or `inf` is accepted as an offset or lat/lon in the options form. A `nan` offset makes every log save fail until it is corrected; check with `math.isfinite()`.
+- Pressing GPIO key 2 twice opens two options forms, and the last Ok overwrites the other. A guard like `infoWin` would avoid it.
+- `options.json` changed by another program is loaded by the sensor thread, but `options_changed()` is not called, so the weather text changes language while the labels do not.
+- A sensor just enabled in the form shows `--.-` for up to 60 s; setting a "read now" flag, as with `wthr_refresh`, would fix it.
+- When the weather request fails the panel keeps the old values with no sign that they are old.
 
 - Editing a location's name to the name of another one (instead of using Add) gives two locations with the same name in the combobox.
 - A long place name in the weather panel (row 2, `columnspan=2`) widens the first two grid columns and pushes the icon right. Truncating the text (or a fixed `width`) would keep the layout.
@@ -108,5 +127,5 @@ All worker threads (and the GPIO key callbacks) hand GUI updates to `Gui.post()`
 - Importing `repository` now opens the Sense HAT (via `pihatsense.exist()`), so every program that only reads the log, such as a standalone graph, also initialises the HAT. Harmless, but a lazy check would avoid it.
 - Global `exit` in raspi_play.py shadows the built-in; a `threading.Event` (as in sensor_server.py) would also let threads stop immediately.
 - The clock thread sleeps a fixed 1 s, so seconds occasionally skip; scheduling with `root.after` aligned to the next second would fix it.
-- `update_battery` (raspi_play.py:292) treats exactly 0 % as "no battery" and blanks the fields.
+- `update_battery` (raspi_play.py:348) treats exactly 0 % as "no battery" and blanks the fields.
 - Debug `print`s fire on every hover and sensor update.

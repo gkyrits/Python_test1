@@ -22,6 +22,7 @@ web_humid_data = []
 sens_press_data = []
 sens_temp_data = []
 sens_humid_data = []
+last_vals = {}  #per plot: (value used, value as read) of the last reading, see filter_jump()
 
 web_temp_rng = [0,0]
 web_humid_rng = [0,0]
@@ -59,6 +60,19 @@ def clear_data():
     sens_press_data.clear()
     sens_temp_data.clear()
     sens_humid_data.clear()
+    last_vals.clear()
+
+
+#replace a single wrong reading (more than limit away from the previous one) with the previous value
+#the second reading in a row near the new level is accepted, so a lasting change is drawn
+def filter_jump(name,val,limit):
+    if val is None:
+        return None
+    used, raw = last_vals.get(name, (val, val))
+    if abs(val - used) <= limit or abs(val - raw) <= limit:
+        used = val
+    last_vals[name] = (used, val)
+    return used
 
 
 def parce_info(year,month,backepoch,info):
@@ -78,39 +92,27 @@ def parce_info(year,month,backepoch,info):
     #all zeros is no reading (sensor disabled or failed): None, filled in fill_missing()
     if rec_sens_temp == 0 and rec_sens_humid == 0:
         rec_sens_temp = rec_sens_humid = None
+    if rec_web_temp == 0 and rec_web_humid == 0:  #no weather request succeeded yet
+        rec_web_temp = rec_web_humid = None
     if rec_sens_press == 0:
         rec_sens_press = None
     #check if data is in range
-    if rec_web_temp < -20 or rec_web_temp > 50:
-        return
-    if rec_web_humid < 0 or rec_web_humid > 100:
-        return
+    if rec_web_temp is not None:
+        if rec_web_temp < -20 or rec_web_temp > 50:
+            return
+        if rec_web_humid < 0 or rec_web_humid > 100:
+            return
     if rec_sens_press is not None:
         if rec_sens_press < 900 or rec_sens_press > 1100:
             return
-    #check if data is not more diff from previous data
-    #(don't clamp against a 0 placeholder left by an earlier invalid/missing reading)
-    if len(time_data) > 0:
-        last_web_temp = web_temp_data[-1]
-        if last_web_temp != 0 and abs(last_web_temp - rec_web_temp) > 10:
-            rec_web_temp = last_web_temp
-            #return
-        last_web_humid = web_humid_data[-1]
-        if last_web_humid != 0 and abs(last_web_humid - rec_web_humid) > 10:
-            rec_web_humid = last_web_humid
-            #return
-        last_web_press = sens_press_data[-1]
-        if last_web_press and rec_sens_press is not None and abs(last_web_press - rec_sens_press) > 5:
-            rec_sens_press = last_web_press
-            #return
-        if sens_temp_data[-1] and rec_sens_temp is not None and abs(sens_temp_data[-1] - rec_sens_temp) > 5:
-            rec_sens_temp = sens_temp_data[-1]
-            #return
-        if sens_humid_data[-1] and rec_sens_humid is not None and abs(sens_humid_data[-1] - rec_sens_humid) > 5:
-            rec_sens_humid = sens_humid_data[-1]
-            #return   
-    #not add if all data is zero
-    if rec_web_temp == 0 and rec_web_humid == 0 and rec_sens_press is None and rec_sens_temp is None:
+    #a single jump is replaced by the previous value
+    rec_web_temp = filter_jump('web_temp', rec_web_temp, 10)
+    rec_web_humid = filter_jump('web_humid', rec_web_humid, 10)
+    rec_sens_press = filter_jump('sens_press', rec_sens_press, 5)
+    rec_sens_temp = filter_jump('sens_temp', rec_sens_temp, 5)
+    rec_sens_humid = filter_jump('sens_humid', rec_sens_humid, 5)
+    #not add if there is no reading at all
+    if rec_web_temp is None and rec_sens_press is None and rec_sens_temp is None:
         return
     #add data to lists
     time_data.append(rec_time)
@@ -152,7 +154,7 @@ def get_initdata():
     if info_list:
         for info in info_list:
             parce_info(year,month,backepoch,info)
-    for data in (sens_press_data, sens_temp_data, sens_humid_data):
+    for data in (web_temp_data, web_humid_data, sens_press_data, sens_temp_data, sens_humid_data):
         fill_missing(data)
     if len(time_data)>0 :
         web_temp_rng[0] = min(web_temp_data)

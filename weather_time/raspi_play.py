@@ -145,6 +145,9 @@ class Gui:
 
      def buttonPanel_leave(self,e):
         print('Leave event!')
+        #leaving through a button gives two Leave events (button, frame): keep one timer
+        if self.pnlBtnId is not None:
+            self.root.after_cancel(self.pnlBtnId)
         self.pnlBtnId = self.root.after(1000,self.buttonPanel_hide)
         #self.pnlButton.configure(width=4)
 
@@ -317,17 +320,25 @@ class Gui:
         self.dateWeek_lbl.config(text=get_weekDay(int(date_part[3])))
 
      def update_ethIp(self,IpAddr):
+         if not self.cpuinfo_active():
+            return  #posted before the panel closed
          self.ethIp.config(text=IpAddr)
 
      def update_wanIp(self,IpAddr):
+         if not self.cpuinfo_active():
+            return  #posted before the panel closed
          self.wanIp.config(text=IpAddr)
 
      def update_wifiName(self,ssid):
+         if not self.cpuinfo_active():
+            return  #posted before the panel closed
          if len(ssid)>12:
              ssid=ssid[:11]+'…'  #keep it in the 100 px panel
          self.wifiName.config(text=ssid)
 
      def update_cpu(self,usage,temper):
+         if not self.cpuinfo_active():
+            return  #posted before the panel closed
          if usage != '':
             self.cpuUsage.config(text='{} %'.format(usage))
          else:
@@ -335,6 +346,8 @@ class Gui:
          self.cpuTemp.config(text='{}'.format(temper))
 
      def update_battery(self,percent,current):
+         if not self.cpuinfo_active():
+            return  #posted before the panel closed
          if percent!=0:
             self.Batt.config(text='{:4.1f} %'.format(percent))
             self.Curr.config(text='{:5.3f} A'.format(current))
@@ -369,18 +382,24 @@ class Gui:
         print('update_sensor...')
         if not self.senseinfo_active():
             return
+        if not info:
+            return  #not read yet
         sense_txt='SENSOR '+str(self.sense_id)
         self.room_sensor.config(text=sense_txt)
-        self.room_temper.config(text='{:.1f}'.format(info['Temperature']))
-        if (USE_PI_SENSE_HAT) and (self.sense_id==3):
-            self.room_temper.config(text='{:.1f}'.format(info['Pressure_Temper']))
-        if (self.sense_id==1) or (self.sense_id==2):
-            self.room_humid.config(text='{:.1f} %'.format(info['Humidity']))
-        elif self.sense_id==3:
-            self.room_press.config(text='{:.1f} hPa'.format(info['Pressure']))
-            self.room_altit.config(text='{:.1f} m'.format(info['Altitude']))
-         
-       
+        #the drivers return zeros when the sensor is missing or fails: show no reading
+        if self.sense_id==3:
+            temper=info['Pressure_Temper'] if USE_PI_SENSE_HAT else info['Temperature']
+            has_press=info['Pressure']>0
+            has_temper=has_press or temper!=0
+            self.room_press.config(text='{:.1f} hPa'.format(info['Pressure']) if has_press else '----.- hPa')
+            self.room_altit.config(text='{:.1f} m'.format(info['Altitude']) if has_press else '- m')
+        else:
+            temper=info['Temperature']
+            has_temper=temper!=0 or info['Humidity']!=0
+            self.room_humid.config(text='{:.1f} %'.format(info['Humidity']) if has_temper else '--%')
+        self.room_temper.config(text='{:.1f}'.format(temper) if has_temper else '--.-')
+
+
      def btn_exit(self):
         global exit  
         exit=True
@@ -542,10 +561,10 @@ class Gui:
         if new_id==self.sense_id and show_id is None:
             return  #no sensor enabled, keep the cpu/ip panel
         if self.IPInfoFrm != None:
-            self.IPInfoFrm.pack_forget()
+            self.IPInfoFrm.destroy()
             self.IPInfoFrm=None
         if self.SensorFrm != None:
-            self.SensorFrm.pack_forget()
+            self.SensorFrm.destroy()
             self.SensorFrm=None
         self.sense_id=new_id
         if new_id==0:
@@ -560,10 +579,10 @@ class Gui:
      def sensePanel_visible(self,visible):        
         if not visible:
             if self.IPInfoFrm != None:
-                self.IPInfoFrm.pack_forget()
+                self.IPInfoFrm.destroy()
                 self.IPInfoFrm=None
             if self.SensorFrm !=None:
-                self.SensorFrm.pack_forget()
+                self.SensorFrm.destroy()
                 self.SensorFrm=None
             self.pnlSenseInfo.pack_forget()
         if visible:
@@ -719,12 +738,18 @@ class Gui:
             self.frcst_day -= 1
             if self.frcst_day < 0:
                 self.frcst_day=0            
-        self.forcstFrm.pack_forget()
+        self.forcstFrm.destroy()
         self.forecast_panel(self.weatherFrm,self.frcst_info)
 
 
      #bind back-force image ivents
      def bind_next(self):
+        if self.frcstBack is self.frcstForw:
+            #one slot, one icon for both: back on the last day, else forward
+            last_day=len(forecast_days(self.frcst_info))-1
+            forw = self.frcst_day < last_day
+            self.frcstBack.bind('<Button-1>', lambda e: self.forcast_next_event(forw))
+            return
         self.frcstBack.bind('<Button-1>', lambda e, forw=False : self.forcast_next_event(forw))
         self.frcstForw.bind('<Button-1>', lambda e, forw=True : self.forcast_next_event(forw))
 
@@ -753,7 +778,7 @@ class Gui:
            if self.frcst_tmout != None:
                self.root.after_cancel(self.frcst_tmout)
            self.frcst_tmout=None    
-           self.forcstFrm.pack_forget()
+           self.forcstFrm.destroy()
            self.forcstFrm=None           
            self.sensePanel_visible(True)
            self.wthrFrm.pack(side=tk.LEFT, padx=self.pnlPad, pady=self.pnlPad, fill=tk.BOTH, expand=tk.YES)
