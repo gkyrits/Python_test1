@@ -15,6 +15,10 @@ PROFILE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'profile
 # names ending in 'font' are fonts, all the others are colors
 # used for everything that is missing or wrong in profile.json
 DEFAULTS = {
+    # panel selected with the keyboard
+    'select': {
+        'bg': 'light pink',
+    },
     # top: clock and date
     'clock': {
         'border':       'light yellow',

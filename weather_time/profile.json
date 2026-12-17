@@ -1,4 +1,7 @@
 {
+  "select": {
+    "bg": "light pink"
+  },
   "clock": {
     "border": "light yellow",
     "bg": "light steel blue",

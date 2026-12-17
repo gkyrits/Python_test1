@@ -20,7 +20,20 @@ A Tkinter dashboard sized for a 320x240 Raspberry Pi LCD:
 - **On Windows** (no daemon) it also runs `sensor_server` in a background thread so the repository is still updated, and stops it on exit.
 - Disables the X screensaver/DPMS while running.
 
-**Colors and fonts** of the main panels live in `profile.json`, one section per panel: `clock`, `sensor`, `ipinfo`, `weather`, `forecast`. `profile.py` loads it once at startup, so restart after editing. A wrong or missing item falls back to its default (`DEFAULTS` in profile.py) with a message on the terminal; a deleted file is created again. The name `profile.py` hides Python's standard `profile` module, so `python -m cProfile` does not work from this folder.
+**Keyboard** (arrows, Enter, 1, 2, 3):
+
+| Where | Keys |
+|---|---|
+| Main window | The first arrow or Enter selects the clock panel (pink background). Down/Right = next panel (clock, sensors, weather), Up/Left = previous, Enter = tap. Deselected after 30 s without a key (`SELECT_TIME`) |
+| Forecast (weather selected) | Left/Right = previous/next day, Up/Down = other panel, Enter = close |
+| Popup | Enter = Ok |
+| Graph | The first key selects the canvas. Up/Down = previous/next control, Left/Right on the canvas = move the time line, Enter = click, or show/hide the values. Button changes are drawn 1 s after the last key |
+| Options form | Up/Down = previous/next field, Left/Right too except in an entry, Enter = click or open the location list. 1, 2, 3 only type digits here |
+| Everywhere else | 1, 2, 3 = the on-screen keys (1 popup, 2 options, 3 exit) |
+
+All keys go through `Gui.on_key()`, which sends them to the open window. On the Pi the frameless window gets no keyboard focus, so `options.keyboard_window()` makes a 1x1 window that takes it; a touch on the screen takes it back from another program. **This part is not tested on the Pi yet** (the key handling was tested on Windows).
+
+**Colors and fonts** of the main panels live in `profile.json`, one section per panel: `clock`, `sensor`, `ipinfo`, `weather`, `forecast`, plus `select` (background of the panel selected with the keyboard). `profile.py` loads it once at startup, so restart after editing. A wrong or missing item falls back to its default (`DEFAULTS` in profile.py) with a message on the terminal; a deleted file is created again. The name `profile.py` hides Python's standard `profile` module, so `python -m cProfile` does not work from this folder.
 
 **Settings** shared by the screens live in `options.py`: `LCD_SIZE`, `FULL_SCREEN` (1 on the Pi, 0 on Windows for a normal window), `LANG` (EN/GR), the weather `locations` (`{id: {name, lat, lon}}`) with the selected `LOCATION` and `get_location()`, the `SENSE1/2/3_EN` switches and the per-sensor offsets, plus `center_form()`, `wait_msg()`, `full_screen()` (frameless window) and `grab_keyboard()` (a frameless window gets no keys from the window manager on the Pi, so the options form grabs the keyboard while open).
 
@@ -50,14 +63,14 @@ journalctl -u sensor_server -f
 
 | Piece | Where |
 |---|---|
-| Helpers: month/weekday names, wind direction, forecast day split | raspi_play.py:54-106 |
-| `Gui` class: panels, click handlers, update_* setters, `post()` queue to the Tk thread, `options_changed()` | raspi_play.py:109-865 |
-| Clock thread (1 s) | raspi_play.py:868-888 |
-| Weather thread (120 s) | raspi_play.py:891-930 |
-| Sensor thread (60 s), enabled sensors only, + sea-pressure sync, display only | raspi_play.py:933-1021 |
-| CPU/IP/battery thread (5 s) | raspi_play.py:1024-1063 |
-| GPIO keys | raspi_play.py:1069-1082 |
-| Main: start threads (plus sensor_server thread on Windows), mainloop, cleanup | raspi_play.py:1098-1142 |
+| Helpers: month/weekday names, wind direction, forecast day split | raspi_play.py:54-110 |
+| `Gui` class: panels, click handlers, update_* setters, `post()` queue to the Tk thread, `options_changed()` | raspi_play.py:120-982 |
+| Clock thread (1 s) | raspi_play.py:985-1005 |
+| Weather thread (120 s) | raspi_play.py:1008-1047 |
+| Sensor thread (60 s), enabled sensors only, + sea-pressure sync, display only | raspi_play.py:1050-1138 |
+| CPU/IP/battery thread (5 s) | raspi_play.py:1141-1180 |
+| GPIO keys | raspi_play.py:1186-1199 |
+| Main: start threads (plus sensor_server thread on Windows), mainloop, cleanup | raspi_play.py:1215-1259 |
 | Shared settings, locations + `get_location()`, options.json save/load, popups, full screen, keyboard grab | options.py |
 | Panel colors and fonts: defaults, load and check of profile.json | profile.py |
 | Logging: weather poll + web log, enabled sensors, poll loop | sensor_server.py:33-97 |
@@ -116,7 +129,6 @@ Found and fixed in the 2026-12-15 pass, tested on Windows with test data (28 wit
 ## Smaller improvements
 
 - `nan` or `inf` is accepted as an offset or lat/lon in the options form. A `nan` offset makes every log save fail until it is corrected; check with `math.isfinite()`.
-- Pressing GPIO key 2 twice opens two options forms, and the last Ok overwrites the other. A guard like `infoWin` would avoid it.
 - `options.json` changed by another program is loaded by the sensor thread, but `options_changed()` is not called, so the weather text changes language while the labels do not.
 - A sensor just enabled in the form shows `--.-` for up to 60 s; setting a "read now" flag, as with `wthr_refresh`, would fix it.
 - When the weather request fails the panel keeps the old values with no sign that they are old.
@@ -130,5 +142,5 @@ Found and fixed in the 2026-12-15 pass, tested on Windows with test data (28 wit
 - Importing `repository` now opens the Sense HAT (via `pihatsense.exist()`), so every program that only reads the log, such as a standalone graph, also initialises the HAT. Harmless, but a lazy check would avoid it.
 - Global `exit` in raspi_play.py shadows the built-in; a `threading.Event` (as in sensor_server.py) would also let threads stop immediately.
 - The clock thread sleeps a fixed 1 s, so seconds occasionally skip; scheduling with `root.after` aligned to the next second would fix it.
-- `update_battery` (raspi_play.py:350) treats exactly 0 % as "no battery" and blanks the fields.
+- `update_battery` (raspi_play.py:463) treats exactly 0 % as "no battery" and blanks the fields.
 - Debug `print`s fire on every hover and sensor update.

@@ -48,6 +48,13 @@ backhours_changed = False
 backepoch = 0
 
 infofrm = None
+valuefrm = None        #box with the values at the red time line
+sel_col = 'orange'     #control selected with the keyboard
+key_ctrls = []         #controls in keyboard order, the canvas first
+key_idx = None         #selected one, None: no key pressed yet
+key_saved_bg = None
+key_apply = None       #timer that applies the changes of the buttons
+cursor_x = None        #x of the red time line
 backhours_lbl = None
 
 ############################################################
@@ -270,6 +277,7 @@ def draw_plots(canvas):
     height = canvas.winfo_height()-canvas_inf_space
     #print(width,height)    
     #draw rectangle
+    delete_info(None)
     canvas.delete('all')
     canvas.create_rectangle(2,2,width-3,height-3,fill=canvas_col)
     #estimate temper limits
@@ -384,8 +392,12 @@ def canvas_resize(event):
 
 
 def delete_info(event):
+    global valuefrm
     canvas.delete('clickline')
     canvas.delete('infowin')
+    if valuefrm is not None:
+        valuefrm.destroy()
+        valuefrm = None
 
 
 def print_info(timeidx,infowin):    
@@ -423,8 +435,12 @@ def bind_tree(widget, event, callback):
 
 
 def canvas_info_win(timeidx):    
+    global valuefrm
     canvas.delete('infowin') 
+    if valuefrm is not None:
+        valuefrm.destroy()
     infowin = tk.Frame(canvas,bg=win_col,relief=tk.GROOVE,borderwidth=2)
+    valuefrm = infowin
     print_info(timeidx,infowin)
     infowin.pack(); infowin.update()
     win_height=infowin.winfo_height()
@@ -443,8 +459,14 @@ def canvas_info_win(timeidx):
 
 
 def canvas_click(event):
-    global replot_needed,backhours_changed,backepoch
     print('click at:',event.x,event.y)
+    show_at(event.x)
+
+
+#click on the canvas at x: apply the changes of the buttons, or show the values at this time
+def show_at(x):
+    global replot_needed,backhours_changed,backepoch,cursor_x
+    cursor_x = x
     if backhours_changed:
         waitWin = opt.wait_msg('Please wait...')
         try:
@@ -452,7 +474,7 @@ def canvas_click(event):
         finally:
             waitWin.destroy()
         draw_plots(canvas)
-        backhours_changed = False
+        backhours_changed = replot_needed = False
         return
     if replot_needed:
         draw_plots(canvas)
@@ -463,11 +485,11 @@ def canvas_click(event):
     #draw vertical line
     height = canvas.winfo_height()
     canvas.delete('clickline')    
-    canvas.create_line(event.x,0,event.x,height-13,fill='red',dash=(2,2),tags='clickline')
+    canvas.create_line(x,0,x,height-13,fill='red',dash=(2,2),tags='clickline')
     #get time from x
     width = canvas.winfo_width()
     #height = canvas.winfo_height()-canvas_inf_space
-    timeidx = find_screen_pos(pltpadx,width-pltpadx,event.x,0,len(time_data))
+    timeidx = find_screen_pos(pltpadx,width-pltpadx,x,0,len(time_data))
     if timeidx >= len(time_data):
         timeidx = len(time_data)-1
     if timeidx < 0:
@@ -476,6 +498,55 @@ def canvas_click(event):
     canvas_info_win(timeidx)
 
 
+
+
+#---- keyboard: up, down, left, right, enter (from raspi_play) ----
+# up/down: previous/next control, left/right: the same, or move the time line on the canvas
+# enter: click the control; on the canvas show/hide the values
+def key_press(key):
+    global key_apply
+    if key_apply is not None:
+        canvas.after_cancel(key_apply)
+        key_apply = None
+    pending = replot_needed or backhours_changed
+    if key_idx is None:
+        key_select(0)
+    elif key_idx == 0 and pending and key in ('left','right','enter'):
+        key_apply_changes()
+    elif key_idx == 0 and key in ('left','right'):
+        step = 4 if key == 'right' else -4
+        x = canvas.winfo_width()//2 if cursor_x is None else cursor_x+step
+        show_at(max(pltpadx, min(canvas.winfo_width()-pltpadx-1, x)))
+    elif key == 'enter':
+        if key_idx > 0:
+            key_ctrls[key_idx].invoke()  #Back closes the window
+        elif valuefrm is not None:
+            delete_info(None)
+        else:
+            show_at(canvas.winfo_width()//2 if cursor_x is None else cursor_x)
+    else:
+        key_select((key_idx + (1 if key in ('down','right') else -1)) % len(key_ctrls))
+    #the changes are drawn without going back to the canvas, 1 s after the last key
+    if canvas.winfo_exists() and (replot_needed or backhours_changed):
+        key_apply = canvas.after(1000, key_apply_changes)
+
+
+def key_apply_changes():
+    global key_apply
+    key_apply = None
+    if replot_needed or backhours_changed:
+        show_at(cursor_x)
+
+
+def key_select(idx):
+    global key_idx,key_saved_bg
+    if key_idx is not None:
+        opt_name = 'bg' if key_idx else 'highlightbackground'
+        key_ctrls[key_idx].config({opt_name: key_saved_bg})
+    key_idx = idx
+    opt_name = 'bg' if idx else 'highlightbackground'  #a border on the canvas
+    key_saved_bg = key_ctrls[idx].cget(opt_name)
+    key_ctrls[idx].config({opt_name: sel_col})
 
 
 def backhours_change(inc):
@@ -510,7 +581,10 @@ def get_backhours_str():
 
 
 def draw_form(win,waitWin=None):
-    global canvas,leftfrm,backhours_lbl
+    global canvas,leftfrm,backhours_lbl,valuefrm,key_ctrls,key_idx,key_apply,cursor_x
+    global replot_needed,backhours_changed
+    valuefrm = key_idx = key_apply = cursor_x = None
+    replot_needed = backhours_changed = False  #not applied when the window was closed, all is read now
     global web_temp_var,web_humid_var,sens_press_var,sens_temp_var,sens_humid_var
     web_temp_var = tk.BooleanVar(value=web_temp_val)
     web_humid_var = tk.BooleanVar(value=web_humid_val)
@@ -545,7 +619,8 @@ def draw_form(win,waitWin=None):
             tk.Checkbutton(sensFrmTools, text='P', bg='light green', font=win_font, width=1, variable=sens_press_var, command=plotCbx_change).pack(side=tk.LEFT)
         sensFrmTools.pack(side=tk.LEFT, padx=6)     
     #exit button
-    tk.Button(toolsfrm, text='Back', font=but_font, command=lambda:btn_exit(win)).pack(side=tk.RIGHT, padx=2)
+    back_btn = tk.Button(toolsfrm, text='Back', font=but_font, command=lambda:btn_exit(win))
+    back_btn.pack(side=tk.RIGHT, padx=2)
     toolsfrm.pack(side=tk.BOTTOM, padx=2, pady=2, fill=tk.X) 
     toolsfrm.pack_propagate(False) #enable Frame height
     #top Frame
@@ -560,10 +635,12 @@ def draw_form(win,waitWin=None):
     #canvas tool Frame
     canvtoolfrm = tk.Frame(topfrm, bg=win_col, height=20)
     tk.Button(canvtoolfrm, text='<', font=but_font, width=2).pack(side=tk.LEFT, padx=0)
-    tk.Button(canvtoolfrm, text='-', font=but_font, width=2, command=lambda:backhours_change(True)).pack(side=tk.LEFT, padx=2)
+    hours_more = tk.Button(canvtoolfrm, text='-', font=but_font, width=2, command=lambda:backhours_change(True))
+    hours_more.pack(side=tk.LEFT, padx=2)
     backhours_lbl=tk.Label(canvtoolfrm, text=get_backhours_str(), bg=win_col, fg='red', font=but_font)
     backhours_lbl.pack(side=tk.LEFT)
-    tk.Button(canvtoolfrm, text='+', font=but_font, width=2, command=lambda:backhours_change(False)).pack(side=tk.LEFT, padx=2)
+    hours_less = tk.Button(canvtoolfrm, text='+', font=but_font, width=2, command=lambda:backhours_change(False))
+    hours_less.pack(side=tk.LEFT, padx=2)
     tk.Button(canvtoolfrm, text='>', font=but_font, width=2).pack(side=tk.LEFT, padx=0)
     canvtoolfrm.pack(side=tk.BOTTOM, padx=0, pady=0, fill=tk.X)
     canvtoolfrm.pack_propagate(False) #enable Frame height
@@ -577,6 +654,8 @@ def draw_form(win,waitWin=None):
     canvas.bind("<Configure>", canvas_resize)
     canvas.bind("<Button-1>",  canvas_click)
     topfrm.pack(side=tk.TOP, padx=2, pady=2, fill=tk.BOTH, expand=tk.YES)
+    key_ctrls = [canvas, hours_more, hours_less] + [w for frm in toolsfrm.winfo_children()
+                 for w in frm.winfo_children() if isinstance(w, tk.Checkbutton)] + [back_btn]
 
 #################################################################
 

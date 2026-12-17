@@ -91,6 +91,10 @@ def bind_tree(widget, event, callback):
         bind_tree(child, event, callback)
 
 
+def is_open(win):
+    return win is not None and bool(win.winfo_exists())
+
+
 def forecast_days(info):
         days=[]
         for item in info['List']:
@@ -104,6 +108,13 @@ def forecast_find_day(info,day):
         day=max(0,min(day,len(days)-1))
         idx=[x for x,item in enumerate(info['List']) if item['Date']==days[day]]
         return [idx[0],idx[-1]+1]
+
+#keyboard: Tk key name -> key
+KEYS = {'Up':'up', 'Down':'down', 'Left':'left', 'Right':'right', 'Return':'enter', 'KP_Enter':'enter',
+        'KP_Up':'up', 'KP_Down':'down', 'KP_Left':'left', 'KP_Right':'right',
+        '1':'1', '2':'2', '3':'3', 'KP_1':'1', 'KP_2':'2', 'KP_3':'3'}
+SELECT_TIME = 30  #sec without a key, then the selected panel is deselected
+
 
 #======== Gui Class =========
 class Gui:
@@ -125,7 +136,15 @@ class Gui:
         self.pnlBtnId = None
         self.gui_queue = queue.Queue()
         self.root.protocol("WM_DELETE_WINDOW", self.btn_exit)
+        self.selected = None   #panel selected with the keyboard: 'clock', 'sense', 'weather'
+        self.sel_tmout = None
+        self.sel_saved = {}    #widget -> its background before the selection
+        self.key_busy = False
+        self.popupWin = None   #open windows, they get the keys first
+        self.graphWin = None
+        self.optWin = None
         self.init_clock_window()
+        self.init_keyboard()
         self.__process_queue()
 
      def __str__(self):
@@ -186,6 +205,93 @@ class Gui:
         #self.btn_exit()
         self.post(self.btn_exit)
 
+     #keyboard---------------------
+     def init_keyboard(self):
+        self.keyWin = opt.keyboard_window(self.root)
+        if self.keyWin is not self.root:
+            self.keyWin.protocol("WM_DELETE_WINDOW", self.btn_exit)
+            #a touch on our frameless windows brings the keyboard back from an other program
+            self.root.bind_all('<Button-1>', lambda e: self.take_keyboard(), add='+')
+        self.root.bind_all('<Key>', self.on_key)
+        self.root.after(500, self.take_keyboard)
+
+     def take_keyboard(self):
+        if not exit and not is_open(self.optWin):  #the options form has its own focus
+            self.keyWin.focus_force()
+
+     #a window was closed, keys go to the main window again
+     def on_close(self,win,func):
+        def closed(event):
+            if event.widget is win and not exit:
+                self.root.after_idle(func)
+        win.bind('<Destroy>', closed)
+
+     def on_key(self,e):
+        key = KEYS.get(e.keysym)
+        if key is None or is_open(self.optWin):  #the options form handles its keys (optionform.py)
+            return
+        if self.key_busy:  #pressed while the last key still works (a Tk update() inside it)
+            return
+        self.key_busy = True
+        try:
+            self.key_action(key)
+        finally:
+            self.key_busy = False
+
+     def key_action(self,key):
+        if is_open(self.popupWin):
+            if key=='enter':
+                self.popupWin.destroy()  #its Ok button
+        elif key in ('1','2','3'):
+            if self.selected:
+                self.select_panel(self.selected)  #restart the time
+            {'1':self.key1_press, '2':self.key2_press, '3':self.key3_press}[key]()
+        elif is_open(self.graphWin):
+            plot.key_press(key)
+        elif self.selected is None:
+            self.select_panel('clock')  #the first key only selects
+        elif key=='enter':
+            self.select_panel(self.selected)
+            {'clock':self.clockPanel_dblClick, 'sense':self.sensePanel_dblClick,
+             'weather':self.weatherPanel_dblClick}[self.selected](None)
+        elif self.selected=='weather' and not self.wthrFrm_on and key in ('left','right'):
+            self.select_panel('weather')
+            self.forcast_next_event(key=='right')  #like a tap on the first/last icon
+        else:
+            #next: down, right / previous: up, left (the forecast hides the sense panel)
+            order = ['clock','sense','weather'] if self.wthrFrm_on else ['clock','weather']
+            step = 1 if key in ('down','right') else -1
+            self.select_panel(order[(order.index(self.selected)+step) % len(order)])
+
+     #select a panel (None: deselect) and (re)start the deselect time
+     def select_panel(self,name):
+        if self.sel_tmout is not None:
+            self.root.after_cancel(self.sel_tmout)
+            self.sel_tmout = None
+        if name != self.selected:
+            for widget,bg in self.sel_saved.items():
+                if widget.winfo_exists():
+                    widget.config(bg=bg)
+            self.sel_saved = {}
+            self.selected = name
+            self.paint_selected()
+        if name is not None:
+            self.sel_tmout = self.root.after(SELECT_TIME*1000, self.select_panel, None)
+
+     #selection background on the selected panel, again when its widgets are built new
+     def paint_selected(self):
+        if self.selected is None:
+            return
+        self.sel_saved = {w:bg for w,bg in self.sel_saved.items() if w.winfo_exists()}
+        sel_bg = prof.panel('select')['bg']
+        def paint(parent):
+            for widget in parent.winfo_children():
+                if widget not in self.sel_saved:
+                    self.sel_saved[widget] = widget.cget('bg')
+                    widget.config(bg=sel_bg)
+                paint(widget)
+        paint({'clock':self.pnlClock, 'sense':self.pnlSenseInfo, 'weather':self.weatherFrm}[self.selected])
+
     #-----------------------------
      #thread safe: queue func to run in the Tk main thread
      def post(self,func,*args):
@@ -220,6 +326,7 @@ class Gui:
             return
          infoWin=True
          win=tk.Toplevel(bg="green")
+         self.popupWin=win  #Enter closes it
          opt.center_form(win, 220, 80)
          win.overrideredirect(1)
          bg_col="yellow green"
@@ -249,7 +356,9 @@ class Gui:
          win=tk.Toplevel()
          opt.place_on_main(win)
          opt.full_screen(win)
-         plot.draw_form(win,waitWin)         
+         self.graphWin=win
+         plot.draw_form(win,waitWin)
+         self.on_close(win,self.take_keyboard)
 
      def option_window(self):
         try:
@@ -257,16 +366,19 @@ class Gui:
         except ImportError as e:
             print('fail open options form:', e)
             return
+        if is_open(self.optWin):
+            return
         win=tk.Toplevel()
+        self.optWin=win
         opt.place_on_main(win)
         opt.full_screen(win)
         optform.draw_form(win)
         #apply the new settings when the form closes
         old_loc=opt.get_location()
-        def closed(event):
-            if event.widget is win:
-                self.root.after_idle(self.options_changed,old_loc)
-        win.bind('<Destroy>', closed)
+        def closed():
+            self.take_keyboard()
+            self.options_changed(old_loc)
+        self.on_close(win,closed)
 
      #settings of the options form, applied without restart
      def options_changed(self,old_loc):
@@ -300,6 +412,7 @@ class Gui:
         self.senseInfo_panel(self.pnlSenseInfo)
         bind_tree(self.SensorFrm,'<Button-1>',self.sensePanel_dblClick)
         sense_need_update=True
+        self.paint_selected()
 
      def update_clock(self,time):
         time_part = time.split(":")
@@ -581,6 +694,7 @@ class Gui:
             self.senseInfo_panel(self.pnlSenseInfo)
             bind_tree(self.SensorFrm,'<Button-1>',self.sensePanel_dblClick)
             sense_need_update=True
+        self.paint_selected()
 
 
      def sensePanel_visible(self,visible):        
@@ -773,6 +887,7 @@ class Gui:
         self.forcstFrm.pack(side=tk.LEFT, padx=self.pnlPad, pady=self.pnlPad, fill=tk.BOTH, expand=tk.YES)
         bind_tree(self.forcstFrm,'<Button-1>',self.weatherPanel_dblClick)        
         self.bind_next()
+        self.paint_selected()
         if self.frcst_tmout != None:
             self.root.after_cancel(self.frcst_tmout)        
         self.frcst_tmout=self.root.after(30000,self.weatherPanel_change)
@@ -811,6 +926,8 @@ class Gui:
         self.sensePanel_visible(False)
         self.wthrFrm.pack_forget()
         self.wthrFrm_on=False
+        if self.selected=='sense':
+            self.select_panel('weather')  #the forecast hides the sense panel
         #show today, or tomorrow after 20:00
         show_date = dt.date.today()
         if tm.localtime(tm.time()).tm_hour >= 20:
@@ -841,10 +958,10 @@ class Gui:
         #----------------
         #  panel right
         #----------------
-        pnlClock =  tk.Frame(self.root, bg=prof.panel('clock')['border'], relief=tk.GROOVE, borderwidth=2)
-        self.clock_panel(pnlClock)
-        pnlClock.pack(side=tk.TOP, fill=tk.X)
-        bind_tree(pnlClock,'<Button-1>',self.clockPanel_dblClick)
+        self.pnlClock =  tk.Frame(self.root, bg=prof.panel('clock')['border'], relief=tk.GROOVE, borderwidth=2)
+        self.clock_panel(self.pnlClock)
+        self.pnlClock.pack(side=tk.TOP, fill=tk.X)
+        bind_tree(self.pnlClock,'<Button-1>',self.clockPanel_dblClick)
 
         #----------------
         # panel bottom 

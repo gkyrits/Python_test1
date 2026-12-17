@@ -50,8 +50,10 @@ def draw_form(win):
             print('Fail apply options:', e)
         close()
     frm2=tk.Frame(win, bg=win_col)
-    tk.Button(frm2, text="Ok", font=but_font, height=1, pady=0, command=ok).pack(side=tk.LEFT, pady=0, padx=5)
-    tk.Button(frm2, text="Cancel", font=but_font, height=1, pady=0, command=close).pack(side=tk.LEFT, pady=0, padx=5)
+    ok_btn = tk.Button(frm2, text="Ok", font=but_font, height=1, pady=0, command=ok)
+    ok_btn.pack(side=tk.LEFT, pady=0, padx=5)
+    cancel_btn = tk.Button(frm2, text="Cancel", font=but_font, height=1, pady=0, command=close)
+    cancel_btn.pack(side=tk.LEFT, pady=0, padx=5)
     frm2.pack(side=tk.BOTTOM, anchor=tk.E, pady=1)
     #add main_frm ======
     frm1=tk.Frame(win, bg=win_col)
@@ -76,6 +78,55 @@ def draw_form(win):
     nb.pack(padx=3, pady=0, fill=tk.BOTH, expand=1)      
     frm1.pack(side=tk.TOP,fill=tk.BOTH, expand=1)
     opt.grab_keyboard(win)  #key events for the offset entries
+    keyboard_control(win, nb, (ok_btn, cancel_btn))
+
+
+#---- keyboard: up, down, left, right, enter ----
+# up/down: previous/next control, left/right: the same, or move the cursor in an entry
+# enter: click the control, open the location list, or go on from an entry
+key_col = 'light pink'  # background of the control with the keyboard focus
+
+def keyboard_control(win, nb, buttons):
+    def children(parent):
+        for widget in parent.winfo_children():
+            if isinstance(widget, (tk.Entry, ttk.Combobox, tk.Button, tk.Checkbutton)):
+                yield widget
+            else:
+                yield from children(widget)
+    tab_btns = [nb.tab(name) for name in tabs]
+    pages = {name: list(children(nb.page(name))) for name in tabs}
+    def move(widget, step):
+        order = tab_btns + pages[nb.getcurselection()] + list(buttons)
+        order[(order.index(widget) + step) % len(order)].focus_force()
+        return 'break'
+    def enter(widget):
+        if isinstance(widget, ttk.Combobox):
+            widget.tk.call('ttk::combobox::Post', widget)  #then up, down, enter work in the list
+        elif isinstance(widget, tk.Entry):
+            return move(widget, 1)
+        else:
+            widget.invoke()
+        return 'break'
+    #show the focus: background on buttons, text color on tabs and entries (their background has a meaning)
+    def setup(widget):
+        widget.bind('<Up>', lambda e: move(widget, -1))
+        widget.bind('<Down>', lambda e: move(widget, 1))
+        widget.bind('<Return>', lambda e: enter(widget))
+        widget.bind('<KP_Enter>', lambda e: enter(widget))
+        if isinstance(widget, ttk.Combobox):  #shows its focus itself
+            entry = False
+        else:
+            entry = isinstance(widget, tk.Entry)
+            name, col = ('fg', 'red') if entry or widget in tab_btns else ('bg', key_col)
+            normal = widget.cget(name)
+            widget.bind('<FocusIn>', lambda e: widget.config({name: col}))
+            widget.bind('<FocusOut>', lambda e: widget.config({name: normal}))
+        if not entry:
+            widget.bind('<Left>', lambda e: move(widget, -1))
+            widget.bind('<Right>', lambda e: move(widget, 1))
+    for widget in tab_btns + sum(pages.values(), []) + list(buttons):
+        setup(widget)
+    win.after(300, lambda: win.winfo_exists() and tab_btns[0].focus_force())
 
 
 def test_page(win):

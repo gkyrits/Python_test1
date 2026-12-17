@@ -141,6 +141,22 @@ def grab_keyboard(win):
     win.after(100, grab, 20)
 
 
+# the window that gets the keys of the main window (raspi_play keyboard control)
+# a frameless window never gets the keyboard focus on Linux (Pi), so a tiny window
+# of the window manager takes it; Tk gives its keys to the bind_all() of the app
+def keyboard_window(root):
+    if not (FULL_SCREEN and sys.platform.startswith('linux')) or use_window_frame(root):
+        return root
+    win = tk.Toplevel(root)
+    win.title(root.title())
+    try:
+        win.attributes('-type', 'splash')  # no title bar
+    except tk.TclError:
+        pass
+    win.geometry('1x1+0+0')
+    return win
+
+
 # position of the main (root) window, every other window opens over it
 # frame=True: of its frame (as in geometry(), for a window with the same frame)
 # frame=False: of its content (for a frameless popup), on Linux below the title bar
