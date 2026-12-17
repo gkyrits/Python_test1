@@ -15,6 +15,7 @@ import PIL.ImageTk as ImageTk
 import socketwork
 import win_ipaddr as ipaddr
 import file_transfer as ft
+import key_send
 #video playback needs the VLC program installed (64-bit on Windows, to match 64-bit
 #Python) plus python-vlc: "pip install python-vlc", on Raspberry Pi OS "sudo apt install vlc python3-vlc"
 try:
@@ -42,6 +43,10 @@ class server_win:
                      "Return": socketwork.CMD_KEY_ENTER, "KP_Enter": socketwork.CMD_KEY_ENTER,
                      "F1": socketwork.CMD_KEY_1, "F2": socketwork.CMD_KEY_2, "F3": socketwork.CMD_KEY_3,
                      "F4": socketwork.CMD_KEY_4, "F5": socketwork.CMD_KEY_5, "F6": socketwork.CMD_KEY_6}
+    #background mode, full screen closed: these TCP keys are pressed in the app that has the focus
+    FORWARD_KEYS = {socketwork.CMD_KEY_UP: "up", socketwork.CMD_KEY_DOWN: "down",
+                    socketwork.CMD_KEY_LEFT: "left", socketwork.CMD_KEY_RIGHT: "right",
+                    socketwork.CMD_KEY_ENTER: "enter"}
     STATUS_DISABLED = "Disabled"
     STATUS_CONNECTED = "Connected"
     STATUS_DISCONNECTED = "Disconnected"
@@ -64,6 +69,7 @@ class server_win:
         self.closing = False
         self.fs_timer = None           #closes the full screen window after FS_IDLE_MS (background)
         self.fs_raise = None           #keeps the full screen window on top (FS_RAISE_MS)
+        self.focus_win = None          #the other app's window that had the focus (background)
         #full screen delete confirmation (CMD_KEY_5): the next TCP key answers it
         self.confirm_win = None
         self.confirm_name = None       #the file it asks about
@@ -319,6 +325,11 @@ class server_win:
         elif key_code in (socketwork.CMD_KEY_1, socketwork.CMD_KEY_2) and self.periodic:
             #full screen / slide show while the periodic slide show is on: ask to end it first
             self.ask_periodic(key_code)
+        elif (self.background and self.fs_win is None and source == "tcp"
+              and key_code in self.FORWARD_KEYS):
+            #nothing of ours on screen: the key is for the other app (e.g. raspi_play)
+            if key_send.send_key(self.FORWARD_KEYS[key_code]):
+                print(f"Key sent to the focused app: {self.FORWARD_KEYS[key_code]}")
         else:
             self.fullscreen_key(key_code)
         if key_code == socketwork.CMD_KEY_UP:
@@ -614,6 +625,7 @@ class server_win:
     def open_fullscreen(self):
         if self.fs_win is not None:
             return
+        self._save_focus()
         video_pos = self._video_position()
         #stop on the tab (shows its canvas again), then draw on the new window
         self.stop_video()
@@ -645,6 +657,20 @@ class server_win:
         if self.file_idx >= 0:
             self.show_image(self.file_idx, video_pos)
         self.restart_fs_timer()
+
+
+    def _save_focus(self):
+        #background: remember who has the keyboard before a window of ours takes it
+        if self.background and self.focus_win is None:
+            self.focus_win = key_send.get_focus()
+
+
+    def _give_focus_back(self):
+        #before our window is destroyed (Windows lets only the focused app pass the focus on).
+        #On X11 a frameless app like raspi_play wouldn't get it back by itself
+        win, self.focus_win = self.focus_win, None
+        if win is not None:
+            key_send.set_focus(win)
 
 
     def _keep_on_top(self):
@@ -697,6 +723,7 @@ class server_win:
         self.stop_video()
         win, self.fs_win = self.fs_win, None
         self.disp_canvas, self.disp_video = self.canvas, self.video_frm
+        self._give_focus_back()
         win.destroy()
         #back on the tab - unless there is no window (background): then just wait
         if self.file_idx >= 0 and not self.background:
@@ -769,6 +796,7 @@ class server_win:
             self.player.set_pause(1)
             self.pause_btn.config(text="Play")
         self.confirm_resume = (video, self._hold_slide_timer())
+        self._save_focus()
         win = tk.Toplevel(self.root, bg="red")
         win.overrideredirect(True)          #no title bar (and over the full screen window on X11)
         if sys.platform == "win32":
@@ -821,6 +849,8 @@ class server_win:
 
     def _close_confirm(self):
         if self.confirm_win is not None:
+            if self.fs_win is None:
+                self._give_focus_back()     #a Periodic box over the other app
             self.confirm_win.destroy()
         self.confirm_win = self.confirm_name = self.confirm_resume = self.confirm_action = None
         self.confirm_key = None
@@ -1186,6 +1216,7 @@ class server_win:
         self._cancel_keep_on_top()
         self.stop_slideshow()
         self.stop_video()
+        self._give_focus_back()
         if self.fs_win is not None:
             self.fs_win.destroy()
             self.fs_win = None
@@ -1268,6 +1299,8 @@ def parse_args(argv=None):
                              "(KEY_1 open full screen, UP first file, RIGHT/LEFT next/previous, "
                              "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_3 periodic slide show on/off, "
                              "KEY_6 exit (5, 3, 6 ask first); "
+                             "with full screen closed the arrows and ENTER are pressed in the app that has the focus "
+                             "(Linux: needs xdotool); "
                              "keyboard: arrows, Enter, F1-F6 = KEY_1-6)")
     return parser.parse_args(argv)
 
