@@ -332,6 +332,10 @@ class server_win:
                 print(f"Key sent to the focused app: {self.FORWARD_KEYS[key_code]}")
         else:
             self.fullscreen_key(key_code)
+        if (source == "tcp" and key_code in self.FORWARD_KEYS
+                and self.fs_win is None and self.periodic_timer is not None):
+            #someone is using the other app: the next periodic show waits its full time again
+            self._schedule_periodic()
         if key_code == socketwork.CMD_KEY_UP:
             self.up_key.config(bg="red")
             self.root.after(self.KEY_TIME, lambda: self.up_key.config(bg="gray90"))
