@@ -7,6 +7,7 @@ LCD_SIZE = opt.LCD_SIZE
 FULL_SCREEN = opt.FULL_SCREEN
 
 CURRENT_PLOT = 1
+IDLE_TIME = 30  # sec without a touch or key, then the graph closes (like Back)
 backhours = 48
 win_col = "light yellow"
 canvas_col = "snow2"
@@ -55,6 +56,8 @@ key_idx = None         #selected one, None: no key pressed yet
 key_saved_bg = None
 key_apply = None       #timer that applies the changes of the buttons
 cursor_x = None        #x of the red time line
+idle_timer = None
+form_win = None
 backhours_lbl = None
 
 ############################################################
@@ -187,7 +190,25 @@ def plotCbx_change():
     replot_needed = True    
 
 
+#a touch or a key: the graph closes IDLE_TIME after the last one
+def idle_restart():
+    global idle_timer
+    if idle_timer is not None:
+        form_win.after_cancel(idle_timer)
+    idle_timer = form_win.after(int(IDLE_TIME*1000), idle_exit)
+
+def idle_exit():
+    global idle_timer
+    idle_timer = None
+    if form_win.winfo_exists():
+        btn_exit(form_win)
+
+
 def btn_exit(win):
+    global idle_timer
+    if idle_timer is not None:
+        win.after_cancel(idle_timer)
+        idle_timer = None
     global web_temp_val,web_humid_val,sens_press_val,sens_temp_val,sens_humid_val
     web_temp_val = web_temp_var.get()
     web_humid_val = web_humid_var.get()
@@ -505,6 +526,7 @@ def show_at(x):
 # enter: click the control; on the canvas show/hide the values
 def key_press(key):
     global key_apply
+    idle_restart()
     if key_apply is not None:
         canvas.after_cancel(key_apply)
         key_apply = None
@@ -582,7 +604,8 @@ def get_backhours_str():
 
 def draw_form(win,waitWin=None):
     global canvas,leftfrm,backhours_lbl,valuefrm,key_ctrls,key_idx,key_apply,cursor_x
-    global replot_needed,backhours_changed
+    global replot_needed,backhours_changed,form_win
+    form_win = win
     valuefrm = key_idx = key_apply = cursor_x = None
     replot_needed = backhours_changed = False  #not applied when the window was closed, all is read now
     global web_temp_var,web_humid_var,sens_press_var,sens_temp_var,sens_humid_var
@@ -656,6 +679,9 @@ def draw_form(win,waitWin=None):
     topfrm.pack(side=tk.TOP, padx=2, pady=2, fill=tk.BOTH, expand=tk.YES)
     key_ctrls = [canvas, hours_more, hours_less] + [w for frm in toolsfrm.winfo_children()
                  for w in frm.winfo_children() if isinstance(w, tk.Checkbutton)] + [back_btn]
+    #every widget has its window in its bind tags, so this sees every touch in the window
+    win.bind('<Button-1>', lambda e: idle_restart(), add='+')
+    idle_restart()
 
 #################################################################
 

@@ -8,8 +8,8 @@ A Tkinter dashboard sized for a 320x240 Raspberry Pi LCD:
 
 - **Top panel:** big clock (HH:MM + seconds) and date (day, weekday, month, year) in Greek or English.
 - **Bottom-left panel:** tap to cycle through the enabled room sensor views (SENSOR 1 = Sense HAT or AHT10 temperature/humidity, SENSOR 2 = SI7021, SENSOR 3 = Sense HAT or MPL3115 pressure/altitude) and the IP/CPU/battery view (LAN and Wi-Fi IP, CPU usage and temperature, INA219 battery % and current). Disabled sensors are skipped.
-- **Bottom-right panel:** current weather from OpenWeatherMap for the selected location (description, temp, place name under it, feels-like, humidity, pressure, wind, icon with a night variant). Tap it to swap to a 3-hourly forecast table for one day; tap the first/last icon to go back/forward a day; it returns to normal after 30 s.
-- **Tap the clock:** opens the history graph (`simplegraph.py`) drawn from the binary log (also from the previous month's file when the time range starts there), with a "Wait Load Graph" message while it loads. A sensor with no reading (disabled or failed, logged as zeros) repeats its previous value instead of plotting 0.
+- **Bottom-right panel:** current weather from OpenWeatherMap for the selected location (description, temp, place name under it, feels-like, humidity, pressure, wind, icon with a night variant). Tap it to swap to a 3-hourly forecast table for one day; tap the first/last icon to go back/forward a day; it returns to normal after 30 s (`FORECAST_TIME`).
+- **Tap the clock:** opens the history graph (`simplegraph.py`) drawn from the binary log (also from the previous month's file when the time range starts there), with a "Wait Load Graph" message while it loads. It closes by itself after 30 s without a touch or key. A sensor with no reading (disabled or failed, logged as zeros) repeats its previous value instead of plotting 0.
 - **Keys 1/2/3** (on-screen, and GPIO 18/23/24 on the Pi): 1 = test popup, 2 = options form (`optionform.py`, needs Pmw, imported only when the form opens), 3 = exit. The form has two working tabs, each in groove frames with 7 pt fonts:
   - **Sensors:** an Enable frame (S1/S2/S3 switches) and an Offset frame (a calibration offset per sensor value).
   - **Options:** a Language frame (EN/GR checkbuttons, one choice) and a Location frame (combobox of saved locations, Name/Lat/Lon entries, Add and Del). Add with a new name creates a location; with an existing name (case ignored) it only updates that location's lat/lon. Del keeps at least one.
@@ -27,7 +27,7 @@ A Tkinter dashboard sized for a 320x240 Raspberry Pi LCD:
 | Main window | The first arrow or Enter selects the clock panel (pink background). Down/Right = next panel (clock, sensors, weather), Up/Left = previous, Enter = tap. Deselected after 30 s without a key (`SELECT_TIME`) |
 | Forecast (weather selected) | Left/Right = previous/next day, Up/Down = other panel, Enter = close |
 | Popup | Enter = Ok |
-| Graph | The first key selects the canvas. Up/Down = previous/next control, Left/Right on the canvas = move the time line, Enter = click, or show/hide the values. Button changes are drawn 1 s after the last key |
+| Graph | The first key selects the canvas. Up/Down = previous/next control, Left/Right on the canvas = move the time line, Enter = click, or show/hide the values. Button changes are drawn 1 s after the last key. With no touch or key for 30 s (`simplegraph.IDLE_TIME`) the graph closes like Back |
 | Options form | Up/Down = previous/next field, Left/Right too except in an entry, Enter = click or open the location list. 1, 2, 3 only type digits here |
 | Everywhere else | 1, 2, 3 = the on-screen keys (1 popup, 2 options, 3 exit) |
 

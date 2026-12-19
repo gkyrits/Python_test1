@@ -114,6 +114,7 @@ KEYS = {'Up':'up', 'Down':'down', 'Left':'left', 'Right':'right', 'Return':'ente
         'KP_Up':'up', 'KP_Down':'down', 'KP_Left':'left', 'KP_Right':'right',
         '1':'1', '2':'2', '3':'3', 'KP_1':'1', 'KP_2':'2', 'KP_3':'3'}
 SELECT_TIME = 30  #sec without a key, then the selected panel is deselected
+FORECAST_TIME = 30  #sec, then the forecast closes (a day change starts it again)
 
 
 #======== Gui Class =========
@@ -890,7 +891,7 @@ class Gui:
         self.paint_selected()
         if self.frcst_tmout != None:
             self.root.after_cancel(self.frcst_tmout)        
-        self.frcst_tmout=self.root.after(30000,self.weatherPanel_change)
+        self.frcst_tmout=self.root.after(FORECAST_TIME*1000,self.weatherPanel_change)
 
 
      def weatherPanel_change(self):
