@@ -3,6 +3,7 @@ import os
 import sys
 import json
 import signal
+import random
 import argparse
 import time as tm
 import threading as thrd
@@ -53,12 +54,16 @@ class server_win:
     exit = False
     #background mode: close the full screen window after this long without a command
     FS_IDLE_MS = 5 * 60 * 1000
-    #slide show: how long each picture is shown (a video plays to its end)
+    #slide show: how long each picture is shown (a video plays to its end) - default, set in Options
     SLIDE_MS = 10 * 1000
     #periodic slide show (CMD_KEY_3 / F3): wait this long after a show ends, then show again
+    #- default, set in Options
     PERIODIC_MS = 5 * 60 * 1000
     #slide show: a video that can't be played shows its error message this long
     SLIDE_ERROR_MS = 3 * 1000
+    #Options: allowed slide time (s) and periodic time (min)
+    SLIDE_RANGE = (1, 3600)
+    PERIODIC_RANGE = (1, 1440)
     #full screen: raise the window again this often, over windows other apps open or raise
     FS_RAISE_MS = 1000
 
@@ -70,6 +75,14 @@ class server_win:
         self.fs_timer = None           #closes the full screen window after FS_IDLE_MS (background)
         self.fs_raise = None           #keeps the full screen window on top (FS_RAISE_MS)
         self.focus_win = None          #the other app's window that had the focus (background)
+        #Options (saved in OPT_FILE)
+        self.slide_ms = self.SLIDE_MS
+        self.periodic_ms = self.PERIODIC_MS
+        self.video_path = ""           #folder of the videos CMD_KEY_4 plays ("" = none)
+        self.options_win = None
+        #CMD_KEY_4: a random video from video_path plays in full screen, then full screen closes
+        self.clip = False
+        self.clip_resume = None        #(time ms, paused) of the video shown before, for the tab
         #full screen delete confirmation (CMD_KEY_5): the next TCP key answers it
         self.confirm_win = None
         self.confirm_name = None       #the file it asks about
@@ -117,7 +130,9 @@ class server_win:
                             command=lambda: self.on_key_received(socketwork.CMD_KEY_2, "menu"))
         actions.add_command(label="Periodic Slide Show", accelerator="F3",
                             command=lambda: self.on_key_received(socketwork.CMD_KEY_3, "menu"))
-        actions.add_command(label="Options", state=tk.DISABLED)     #not done yet
+        actions.add_command(label="Video Show", accelerator="F4",
+                            command=lambda: self.on_key_received(socketwork.CMD_KEY_4, "menu"))
+        actions.add_command(label="Options...", command=self.options_dialog)
         actions.add_separator()
         actions.add_command(label="Exit", command=self.on_close)
         menubar.add_cascade(label="Actions", menu=actions)
@@ -525,8 +540,11 @@ class server_win:
 
 
     def save_options(self):
-        #JSON: {"path": "...", "packet_size": 1024}
-        options = {"packet_size": int(self.packetStr.get())}
+        #JSON: {"path": "...", "packet_size": 1024, "video_path": "...", "slide_s": 10, "periodic_min": 5}
+        options = {"packet_size": int(self.packetStr.get()),
+                   "video_path": self.video_path,
+                   "slide_s": self.slide_ms // 1000,
+                   "periodic_min": self.periodic_ms // 60000}
         if os.path.isdir(self.pathStr.get()):
             options["path"] = self.pathStr.get()
         opt_file_path = self._opt_file_path()
@@ -562,6 +580,15 @@ class server_win:
         if packet_size in self.PACKET_SIZES:
             self.packetStr.set(str(packet_size))
         ft.FileTransfer.PACKET_SIZE = int(self.packetStr.get())
+        video_path = options.get("video_path", "")
+        if isinstance(video_path, str):
+            self.video_path = video_path
+        slide_s = options.get("slide_s")
+        if isinstance(slide_s, int) and self.SLIDE_RANGE[0] <= slide_s <= self.SLIDE_RANGE[1]:
+            self.slide_ms = slide_s * 1000
+        periodic_min = options.get("periodic_min")
+        if isinstance(periodic_min, int) and self.PERIODIC_RANGE[0] <= periodic_min <= self.PERIODIC_RANGE[1]:
+            self.periodic_ms = periodic_min * 60000
 
 
     def load_next_image(self):
@@ -583,6 +610,7 @@ class server_win:
 
     def show_image(self, idx, video_pos=None):
         #video_pos: (time ms, paused) to continue a video where it was (moving to/from full screen)
+        self.clip = False                       #Key 4's video is replaced
         self.file_idx = idx
         self.files_lbl.config(text=f"{self.file_idx + 1} of {len(self.path_files)} files")
         self.file_name = os.path.join(self.pathStr.get(), self.path_files[self.file_idx])
@@ -624,9 +652,125 @@ class server_win:
 
 
     #----------------------------------------------------
+    # Options dialog (Actions > Options): video path, slide and periodic times
+    #----------------------------------------------------
+    def options_dialog(self):
+        if self.options_win is not None:
+            self.options_win.lift()
+            return
+        win = tk.Toplevel(self.root)
+        win.title("Options")
+        win.minsize(240, 200)
+        win.transient(self.root)
+        win.geometry(f"280x240+{self.root.winfo_rootx() + 30}+{self.root.winfo_rooty() + 60}")
+        self.options_win = win
+        video = tk.StringVar(value=self.video_path)
+        slide = tk.StringVar(value=str(self.slide_ms // 1000))
+        periodic = tk.StringVar(value=str(self.periodic_ms // 60000))
+        frm = tk.Frame(win, padx=10, pady=8)
+        frm.pack(fill=tk.BOTH, expand=True)
+        tk.Label(frm, text="Video Path:").grid(row=0, column=0, columnspan=2, sticky=tk.W)
+        entry = tk.Entry(frm, textvariable=video, width=30)
+        entry.grid(row=1, column=0, sticky=tk.EW, pady=(2, 10))
+        def browse():
+            path = filedialog.askdirectory(parent=win, title="Video Path", initialdir=video.get() or None)
+            if path:
+                video.set(path)
+        tk.Button(frm, text="...", width=3, command=browse).grid(row=1, column=1, padx=(4, 0), pady=(2, 10))
+        tk.Label(frm, text="Slide show, picture (s):").grid(row=2, column=0, sticky=tk.W)
+        tk.Spinbox(frm, textvariable=slide, from_=self.SLIDE_RANGE[0], to=self.SLIDE_RANGE[1],
+                   width=6).grid(row=2, column=1, sticky=tk.E, pady=3)
+        tk.Label(frm, text="Periodic slide show (min):").grid(row=3, column=0, sticky=tk.W)
+        tk.Spinbox(frm, textvariable=periodic, from_=self.PERIODIC_RANGE[0], to=self.PERIODIC_RANGE[1],
+                   width=6).grid(row=3, column=1, sticky=tk.E, pady=3)
+        frm.columnconfigure(0, weight=1)
+        def number(var, low, high, name):
+            try:
+                value = int(var.get())
+            except ValueError:
+                value = None
+            if value is None or not low <= value <= high:
+                messagebox.showerror("Options", f"{name}: a whole number from {low} to {high}", parent=win)
+                return None
+            return value
+        def ok():
+            path = video.get().strip()
+            if path and not os.path.isdir(path):
+                messagebox.showerror("Options", f"Video Path is not a folder:\n{path}", parent=win)
+                return
+            slide_s = number(slide, *self.SLIDE_RANGE, "Slide show")
+            if slide_s is None:
+                return
+            periodic_min = number(periodic, *self.PERIODIC_RANGE, "Periodic slide show")
+            if periodic_min is None:
+                return
+            self.video_path = path
+            self.slide_ms = slide_s * 1000          #from the next picture on
+            changed = periodic_min * 60000 != self.periodic_ms
+            self.periodic_ms = periodic_min * 60000
+            if changed and self.periodic_timer is not None and not self.slideshow:
+                self._schedule_periodic()           #the waiting show: the new time, from now
+            self.save_options()
+            close()
+        def close():
+            self.options_win = None
+            win.grab_release()
+            win.destroy()
+        btns = tk.Frame(win, pady=8)
+        tk.Button(btns, text="OK", width=8, command=ok).pack(side=tk.LEFT, padx=6)
+        tk.Button(btns, text="Cancel", width=8, command=close).pack(side=tk.LEFT, padx=6)
+        btns.pack(side=tk.BOTTOM)
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.bind("<Return>", lambda e: ok())
+        win.bind("<Escape>", lambda e: close())
+        win.wait_visibility()
+        win.grab_set()
+        entry.focus_set()
+
+
+    #----------------------------------------------------
+    # Key 4: one random video from the Video Path in full screen
+    #----------------------------------------------------
+    def play_random_video(self):
+        if not self.video_path or not os.path.isdir(self.video_path):
+            print("Key 4: no Video Path - nothing to play")
+            return
+        try:
+            videos = [f for f in os.listdir(self.video_path)
+                      if self.is_video(f) and os.path.isfile(os.path.join(self.video_path, f))]
+        except OSError as e:
+            print(f"Key 4: can't read {self.video_path}: {e}")
+            return
+        if not videos:
+            print(f"Key 4: no video files in {self.video_path}")
+            return
+        name = random.choice(videos)
+        print(f"Key 4: playing {name}")
+        if not self.clip:
+            #what was shown before, to show it again on the tab afterwards
+            self.clip_resume = self._video_position()
+        self._close_confirm()
+        if self.fs_win is None:
+            self.open_fullscreen(show=False)
+        self.file_name = os.path.join(self.video_path, name)
+        self.get_file_info(self.file_name)
+        self.stop_video(show_canvas=False)
+        self.clip = True
+        self._cancel_fs_timer()                 #it closes when the video ends
+        self.play_video(self.file_name)
+
+
+    def _clip_error_done(self):
+        #the "Can't play this video" message was shown long enough
+        if self.clip and not self.video_playing:
+            self.close_fullscreen()
+
+
+    #----------------------------------------------------
     # full screen window
     #----------------------------------------------------
-    def open_fullscreen(self):
+    def open_fullscreen(self, show=True):
+        #show: draw the current file at once (not for Key 4's video)
         if self.fs_win is not None:
             return
         self._save_focus()
@@ -658,7 +802,7 @@ class server_win:
         win.update()
         win.focus_force()
         self._keep_on_top()
-        if self.file_idx >= 0:
+        if self.file_idx >= 0 and show:
             self.show_image(self.file_idx, video_pos)
         self.restart_fs_timer()
 
@@ -722,7 +866,9 @@ class server_win:
         self._cancel_keep_on_top()
         self._close_confirm()
         self.stop_slideshow()
-        video_pos = self._video_position()
+        #after Key 4's video the tab shows its file again, where it was
+        video_pos = self.clip_resume if self.clip else self._video_position()
+        self.clip, self.clip_resume = False, None
         #stop VLC before its window is destroyed
         self.stop_video()
         win, self.fs_win = self.fs_win, None
@@ -744,8 +890,8 @@ class server_win:
     def ask_delete(self):
         if self.fs_win is None or self.confirm_win is not None:
             return
-        if not self.path_files or not 0 <= self.file_idx < len(self.path_files):
-            return              #nothing shown
+        if self.clip or not self.path_files or not 0 <= self.file_idx < len(self.path_files):
+            return              #nothing of the list shown (Key 4's video is not deleted)
         self.confirm_name = self.path_files[self.file_idx]
         self._open_confirm("delete", "Delete?\n5 = yes")
         print(f"Delete {self.confirm_name}? (KEY_5 = yes, any other key = no)")
@@ -865,6 +1011,11 @@ class server_win:
     # In background mode (-start -back) they are the only way to drive the app
     #----------------------------------------------------
     def fullscreen_key(self, key_code):
+        if key_code == socketwork.CMD_KEY_4:
+            #a random video from the Video Path, then full screen closes (not in a slide show)
+            if not self.slideshow:
+                self.play_random_video()
+            return
         if key_code == socketwork.CMD_KEY_2:
             #slide show of all files, then close full screen
             self.start_slideshow()
@@ -912,7 +1063,7 @@ class server_win:
         #background: close full screen FS_IDLE_MS after the last command
         #(not during a slide show - it closes full screen itself at the end)
         self._cancel_fs_timer()
-        if self.background and self.fs_win is not None and not self.slideshow:
+        if self.background and self.fs_win is not None and not self.slideshow and not self.clip:
             self.fs_timer = self.root.after(self.FS_IDLE_MS, self._fs_idle)
 
 
@@ -973,7 +1124,7 @@ class server_win:
             self.slide_is_video = True
         else:
             #a picture (or a file that can't be shown): the next one after SLIDE_MS
-            self._start_slide_timer(self.SLIDE_MS)
+            self._start_slide_timer(self.slide_ms)
 
 
     def _next_slide(self):
@@ -989,14 +1140,14 @@ class server_win:
             if self.video_playing and self.player is not None and self.player.get_state() == vlc.State.Paused:
                 self.pause_video()
             if not self.slide_is_video:
-                self._start_slide_timer(self.slide_left if self.slide_left is not None else self.SLIDE_MS)
+                self._start_slide_timer(self.slide_left if self.slide_left is not None else self.slide_ms)
         else:
             self.slide_paused = True
             if self.video_playing and self.player is not None and self.player.get_state() == vlc.State.Playing:
                 self.pause_video()
             left = self._hold_slide_timer()
             if not self.slide_is_video:
-                self.slide_left = left if left is not None else self.SLIDE_MS
+                self.slide_left = left if left is not None else self.slide_ms
 
 
     def _start_slide_timer(self, ms):
@@ -1023,7 +1174,7 @@ class server_win:
 
     def start_periodic(self):
         self.periodic = True
-        print(f"Periodic slide show on: now, then every {self.PERIODIC_MS // 60000} min after each show")
+        print(f"Periodic slide show on: now, then every {self.periodic_ms // 60000} min after each show")
         self.start_slideshow()
 
 
@@ -1037,16 +1188,16 @@ class server_win:
 
     def _schedule_periodic(self):
         self._cancel_periodic_timer()
-        print(f"Next periodic slide show in {self.PERIODIC_MS // 60000} min")
-        self.periodic_timer = self.root.after(self.PERIODIC_MS, self._periodic_due)
+        print(f"Next periodic slide show in {self.periodic_ms // 60000} min")
+        self.periodic_timer = self.root.after(self.periodic_ms, self._periodic_due)
 
 
     def _periodic_due(self):
         self.periodic_timer = None
         if not self.periodic:
             return
-        if self.confirm_win is not None or self.slideshow:
-            #busy (a box is waiting for an answer, or a show runs): try again shortly
+        if self.confirm_win is not None or self.slideshow or self.clip:
+            #busy (a box is waiting for an answer, a show or Key 4's video runs): try again shortly
             self.periodic_timer = self.root.after(10 * 1000, self._periodic_due)
             return
         self.start_slideshow()
@@ -1197,6 +1348,9 @@ class server_win:
                 #not via _next_slide(): that is the timer's callback and forgets slide_timer
                 #without cancelling it - a stray timer then cut the next pictures short
                 self._show_slide(self.file_idx + 1)
+            elif self.clip:
+                print("Key 4: video ended")
+                self.close_fullscreen()
 
 
     def video_error(self):
@@ -1206,6 +1360,8 @@ class server_win:
             if self.slideshow:
                 self.slide_is_video = False
                 self._start_slide_timer(self.SLIDE_ERROR_MS)
+            elif self.clip:
+                self.root.after(self.SLIDE_ERROR_MS, self._clip_error_done)
 
 
     def on_close(self):
@@ -1302,7 +1458,7 @@ def parse_args(argv=None):
                         help="with -start: no window, wait for TCP commands "
                              "(KEY_1 open full screen, UP first file, RIGHT/LEFT next/previous, "
                              "ENTER play/pause, KEY_5 delete, DOWN close, KEY_2 slide show, KEY_3 periodic slide show on/off, "
-                             "KEY_6 exit (5, 3, 6 ask first); "
+                             "KEY_4 random video from the Video Path (Options), KEY_6 exit (5, 3, 6 ask first); "
                              "with full screen closed the arrows and ENTER are pressed in the app that has the focus "
                              "(Linux: needs xdotool); "
                              "keyboard: arrows, Enter, F1-F6 = KEY_1-6)")
