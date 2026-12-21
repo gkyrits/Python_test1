@@ -1,4 +1,6 @@
-# Installing xdotool on the Raspberry Pi
+# Installing xdotool and python3-xlib on the Raspberry Pi
+
+Both are needed only for background mode (`-start -back`) on Linux. Windows needs neither.
 
 ## Why
 
@@ -91,6 +93,32 @@ xdotool, the server and raspi_play must use the same display:
 | SSH | None: set it with `export DISPLAY=:0` before starting the server |
 
 A server started from SSH without `DISPLAY` can't open its window. A server and raspi_play on different displays can't reach each other.
+
+## python3-xlib: F1-F6 from the keyboard in background mode
+
+In background mode the server has no window of its own until full screen opens, so the keyboard belongs to the other app (raspi_play). To make F1-F6 work anyway, the server takes these six keys for the whole desktop while it runs (`global_keys.py`). They then reach the server whichever app has the focus, and no other app gets them. raspi_play uses 1, 2, 3, the arrows and Enter, so it loses nothing.
+
+On Linux this needs the python-xlib library:
+
+```bash
+sudo apt install python3-xlib
+```
+
+The same package name works on Bullseye and on Bookworm and newer. In a virtual environment, use `pip install python-xlib` instead. Like xdotool, it needs an X11 desktop (see "Which desktop does your Pi run?").
+
+When the server starts in background mode, it prints the keys it took:
+
+```
+Global keys: F1, F2, F3, F4, F5, F6
+```
+
+| What it prints | Meaning |
+|---|---|
+| `Global keys F1-F6 off: python-xlib missing` | Not installed. The server runs on, and F1-F6 work only while full screen is open |
+| `Global keys F1-F6 off: can't open the display` | `DISPLAY` is not set (see "The display") |
+| `Global key F3 not available (another program has it)` | A window manager shortcut or another app already took that key; the others still work |
+
+Check: with raspi_play in front, press F1 on the Pi's keyboard. The server's full screen should open.
 
 ## Troubleshooting
 
