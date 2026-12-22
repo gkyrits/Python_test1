@@ -18,6 +18,7 @@ import win_ipaddr as ipaddr
 import file_transfer as ft
 import key_send
 import ir_keys
+import buzzer
 #video playback needs the VLC program installed (64-bit on Windows, to match 64-bit
 #Python) plus python-vlc: "pip install python-vlc", on Raspberry Pi OS "sudo apt install vlc python3-vlc"
 try:
@@ -197,6 +198,9 @@ class server_win:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         #load options from file
         self.load_options()
+        #buzzer (Raspberry Pi): a short pulse for each TCP / infrared key
+        self.buzzer = buzzer.KeyBuzzer()
+        self.buzzer.start()
         #infrared remote (Raspberry Pi): its buttons act like the TCP keys
         self.ir = ir_keys.IRKeys(lambda name: self.root.after(0, self.on_ir_key, name))
         self.ir.start()
@@ -331,6 +335,8 @@ class server_win:
     def on_key_received(self, key_code, source="tcp"):
         #source: "tcp", "ir" (infrared remote), "keyboard" or "menu" - all use the same key map
         print(f"Key received ({source}): {key_code}")
+        if source in ("tcp", "ir"):
+            self.buzzer.pulse()
         if self.confirm_win is not None:
             #a Delete/Exit/Periodic box takes the next key: KEY_5 / KEY_6 / KEY_3 says yes,
             #any other key no
@@ -1385,6 +1391,7 @@ class server_win:
             return
         self.closing = True
         self.ir.stop()
+        self.buzzer.stop()
         self.periodic = False
         self._cancel_periodic_timer()
         #stop VLC before Tk destroys the window it draws into

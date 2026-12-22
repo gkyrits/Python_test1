@@ -1,6 +1,6 @@
-# Raspberry Pi setup: xdotool and the infrared remote
+# Raspberry Pi setup: xdotool, the infrared remote and the buzzer
 
-The first part is about xdotool. The infrared remote (gpio-ir) has its own section, "Infrared remote".
+The first part is about xdotool. The infrared remote (gpio-ir) has its own section, "Infrared remote", and so has the buzzer, "Buzzer".
 
 ## Why
 
@@ -252,6 +252,27 @@ A button that isn't in `ir_keys.json` makes the server print its code, such as `
 | A button acts twice | A button-to-keyboard mapping is still on: step 6 |
 
 Tested on a Raspberry Pi 3 (Raspbian 11 Bullseye) with a NEC remote. Bookworm and newer are not tested.
+
+## Buzzer
+
+The server can give a short pulse (50 ms) on a buzzer for each key it receives over TCP or from the infrared remote. It needs the `gpiozero` package, which Raspberry Pi OS with desktop already has. Otherwise:
+
+```bash
+sudo apt install python3-gpiozero
+```
+
+The GPIO is set at the top of `buzzer.py` (GPIO numbers, not pin positions):
+
+| Setting | Boards | Value |
+|---|---|---|
+| `GPIO_P5` | 26-pin boards with the P5 header (Model A and Model B rev 2) | `31` |
+| `GPIO_40PIN` | Boards with the 40-pin header (A+, B+, Zero, 2, 3, 4, 5) | `None` (no buzzer) |
+
+The server finds out the board type by itself. On a 40-pin board, choose a GPIO that nothing else uses (see the list in "Infrared remote").
+
+Use an active buzzer, which sounds by itself when it gets power. A passive one only clicks. A GPIO gives only a few mA, so drive a buzzer that needs more through a transistor.
+
+At start the server prints `Buzzer on: GPIO 31`, or `Buzzer off: ...` with the reason.
 
 ## Troubleshooting
 
