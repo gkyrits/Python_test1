@@ -98,59 +98,160 @@ A server started from SSH without `DISPLAY` can't open its window. A server and 
 
 With an infrared receiver on the `gpio-ir` driver, the server reads the remote itself from `/dev/lirc0` (`ir_keys.py`), in the window and in background mode. Each button acts like the TCP key of the same name: with full screen closed in background mode, the arrows and OK are passed on to raspi_play (this needs xdotool), and 1-6 are Key 1-6. A button held down counts once. No Python package is needed.
 
-### 1. Driver and tool
+### First-time setup
 
-`/boot/config.txt` (Bookworm and newer: `/boot/firmware/config.txt`) needs this line, with the GPIO your receiver is on (18 is the driver's default):
+Do these steps once on a new installation, in this order.
+
+| Step | What | Needed |
+|---|---|---|
+| 1 | Connect the receiver | always |
+| 2 | Switch on the driver, reboot | always |
+| 3 | Install `ir-keytable` | always |
+| 4 | Permission for `/dev/lirc0` | if you are not in the group `video` |
+| 5 | Find the remote's protocol and codes | for a remote other than ours |
+| 6 | Set the protocol at every start | always |
+| 7 | Start the server and test | always |
+
+#### Step 1. Connect the receiver
+
+A 3-pin receiver (such as VS1838B or TSOP38238) has power, ground and a signal output. The pin order differs between types, so check yours. Connect with the Pi switched off:
+
+- Power to **3.3 V** (not 5 V: the signal goes straight to a GPIO, which takes 3.3 V at most)
+- Ground to GND
+- Signal to **GPIO 25** (pin 22 on the header)
+
+GPIO 25 is what our Pi uses. Another one works too, if nothing else uses it: **raspi_play uses GPIO 18, 23 and 24 for its keys** and GPIO 2 and 3 (I2C) for its sensors. A screen that sits on the GPIO header takes several more; see its manual.
+
+#### Step 2. Switch on the driver
+
+Open the boot settings (Bookworm and newer: `/boot/firmware/config.txt`):
+
+```bash
+sudo nano /boot/config.txt
+```
+
+Add this line at the end (`gpio_pin` is the GPIO number, not the pin's position on the header):
 
 ```
-dtoverlay=gpio-ir,gpio_pin=18
+dtoverlay=gpio-ir,gpio_pin=25
+```
+
+Always write `gpio_pin`: without it the driver takes GPIO 18, which is a raspi_play key. Then reboot, and check that the device is there:
+
+```bash
+sudo reboot
 ```
 
 ```bash
+ls -l /dev/lirc*
+```
+
+It should list `/dev/lirc0`. If there is another number, put it in `"device"` in `ir_keys.json`.
+
+#### Step 3. Install ir-keytable
+
+```bash
+sudo apt update
 sudo apt install ir-keytable
 ```
 
-### 2. Switch on the remote's protocol
-
-At start the driver has only rc-6 on, but this remote uses **NEC**. Until the next reboot:
+Then run it without options:
 
 ```bash
-sudo ir-keytable -c -p nec
+ir-keytable
 ```
 
-`-c` also clears any button-to-keyboard mapping. Without that, a mapped button would arrive twice: from the server and as a keyboard key.
+It should find `/sys/class/rc/rc0/` with `Driver: gpio_ir_recv`. If the receiver has another name than `rc0`, use that name in the steps below.
 
-To do it at every start, make a udev rule and reboot:
+#### Step 4. Permission
 
-```bash
-echo 'ACTION=="add", SUBSYSTEM=="rc", KERNEL=="rc*", RUN+="/usr/bin/ir-keytable -s %k -c -p nec"' | sudo tee /etc/udev/rules.d/99-ir-nec.rules
-```
-
-After the reboot, `ir-keytable` should show `Enabled kernel protocols: lirc nec`. If you made your own mapping earlier (in `/etc/rc_maps.cfg` or a start script), remove it.
-
-### 3. Permission
-
-`/dev/lirc0` belongs to the group `video`. If `groups` doesn't list it, add yourself, then log out and in:
+`/dev/lirc0` belongs to the group `video`. If `groups` doesn't list `video`, add yourself, then log out and in again:
 
 ```bash
 sudo usermod -aG video $USER
 ```
 
-### 4. Buttons
+#### Step 5. Find the protocol and the codes
 
-`ir_keys.json` says which code is which key: `up`, `down`, `left`, `right`, `enter`, `1` ... `6`. For another remote, press its buttons while the server runs. It prints `IR: unknown button 0x07` for a code that isn't in the file; add it and restart the server. If nothing is printed, find the protocol with `sudo ir-keytable -c -p all -t`.
+Our remote uses **NEC**, and its codes are already in `ir_keys.json`. For the same remote, only check that the codes arrive. Press some buttons, and stop with Ctrl+C:
 
-### What the server prints at start
+```bash
+sudo ir-keytable -c -p all -t
+```
 
-| Message | Meaning |
+Each press prints a line like this, with the protocol and the button's code:
+
+```
+lirc protocol(nec): scancode = 0x18
+```
+
+For another remote, note the protocol and write the codes in `ir_keys.json`:
+
+```json
+{
+  "device": "/dev/lirc0",
+  "keys": {
+    "0x18": "up",
+    "0x52": "down"
+  }
+}
+```
+
+The names are `up`, `down`, `left`, `right`, `enter` and `1` to `6`. Several codes may have the same name. If nothing is printed at all, check the wiring and the GPIO number.
+
+#### Step 6. Set the protocol at every start
+
+The driver starts with only rc-6 on, and `ir-keytable -p` lasts only until the next reboot. This rule sets NEC at every start (for another remote, write its protocol in place of `nec`):
+
+```bash
+echo 'ACTION=="add", SUBSYSTEM=="input", SUBSYSTEMS=="rc", KERNEL=="event*", RUN+="/usr/bin/ir-keytable -s rc0 -c -p nec"' | sudo tee /etc/udev/rules.d/99-ir-nec.rules
+```
+
+`-c` clears any button-to-keyboard mapping. Without that, a mapped button would arrive twice: from the server and as a keyboard key. If you made your own mapping earlier (in `/etc/rc_maps.cfg` or a start script), remove it.
+
+Reboot, then check:
+
+```bash
+ir-keytable 2>&1 | grep Enabled
+```
+
+It should show `Enabled kernel protocols: lirc nec`.
+
+To try the rule without a reboot:
+
+```bash
+sudo udevadm control --reload
+sudo udevadm trigger -c add /sys/class/rc/rc0/input*/event*
+sleep 2; ir-keytable 2>&1 | grep Enabled
+```
+
+#### Step 7. Start the server and test
+
+The folder needs both `ir_keys.py` and `ir_keys.json`. Install xdotool too, if the arrows and OK should reach raspi_play (first part of this file).
+
+```bash
+cd ~/Python_test1/sock_test
+python3 server_app.py -start -back
+```
+
+It should print `IR remote on: /dev/lirc0, 11 buttons`, and `Key received (ir): ...` for each press. Button 1 opens full screen, and Down closes it. With full screen closed, the arrows and OK move raspi_play.
+
+### Changing buttons later
+
+A button that isn't in `ir_keys.json` makes the server print its code, such as `IR: unknown button 0x07`. Add it to the file and restart the server.
+
+### If it doesn't work
+
+| What you see | Why, and what to do |
 |---|---|
-| `IR remote on: /dev/lirc0, 11 buttons` | Working |
-| `IR remote off: no /dev/lirc0` | No receiver or driver: check `config.txt`. Normal on a Pi without one |
-| `IR remote off: /dev/lirc0: [Errno 13] Permission denied` | See "3. Permission" |
-| `IR remote off: can't read ir_keys.json` | The file is missing or has a mistake |
-| `IR remote on`, but no button does anything | The protocol is not on: see step 2 |
+| `IR remote on`, but no button does anything | The protocol is off. `ir-keytable 2>&1 \| grep Enabled` must show `nec`: step 6. To switch it on until the next reboot: `sudo ir-keytable -c -p nec` |
+| `IR remote off: no /dev/lirc0` | The driver isn't loaded: step 2. Normal on a Pi without a receiver |
+| `IR remote off: /dev/lirc0: [Errno 13] Permission denied` | Step 4 |
+| `IR remote off: can't read ir_keys.json` | The file is missing or has a mistake, such as a missing comma |
+| `Key received (ir)` appears, but raspi_play doesn't react | The remote works; it's xdotool or the focus. See "Troubleshooting" below |
+| A button acts twice | A button-to-keyboard mapping is still on: step 6 |
 
-Tested with a simulated receiver only; the button codes come from a real remote on a Raspberry Pi 3.
+Tested on a Raspberry Pi 3 (Raspbian 11 Bullseye) with a NEC remote. Bookworm and newer are not tested.
 
 ## Troubleshooting
 
