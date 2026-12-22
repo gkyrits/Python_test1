@@ -17,7 +17,6 @@ import socketwork
 import win_ipaddr as ipaddr
 import file_transfer as ft
 import key_send
-import global_keys
 #video playback needs the VLC program installed (64-bit on Windows, to match 64-bit
 #Python) plus python-vlc: "pip install python-vlc", on Raspberry Pi OS "sudo apt install vlc python3-vlc"
 try:
@@ -76,7 +75,6 @@ class server_win:
         self.fs_timer = None           #closes the full screen window after FS_IDLE_MS (background)
         self.fs_raise = None           #keeps the full screen window on top (FS_RAISE_MS)
         self.focus_win = None          #the other app's window that had the focus (background)
-        self.global_keys = None        #background: F1-F6 taken for the whole desktop
         #Options (saved in OPT_FILE)
         self.slide_ms = self.SLIDE_MS
         self.periodic_ms = self.PERIODIC_MS
@@ -142,14 +140,6 @@ class server_win:
         self.root.config(menu=menubar)
         #arrows, Enter and F1-F6 act like the TCP keys (in every window of the app)
         self.root.bind_all("<Key>", self.on_keyboard)
-        if background:
-            #no window of ours has the keyboard until full screen opens - take F1-F6 for the
-            #whole desktop (they then reach no other app while the server runs)
-            self.global_keys = global_keys.GlobalKeys(
-                lambda name: self.root.after(0, self.on_global_key, name))
-            taken = self.global_keys.start()
-            if taken:
-                print(f"Global keys: {', '.join(taken)}")
         self.root.configure(bg="#fffecb")
         #configure notebook tab style - use alt theme which supports background colors better
         style = ttk.Style()
@@ -323,14 +313,8 @@ class server_win:
         return "break"
 
 
-    def on_global_key(self, name):
-        #F1-F6 pressed in any app (background mode)
-        if not self.closing:
-            self.on_key_received(self.KEYBOARD_KEYS[name], "global")
-
-
     def on_key_received(self, key_code, source="tcp"):
-        #source: "tcp", "keyboard", "menu" or "global" (F1-F6 in background) - one key map
+        #source: "tcp", "keyboard" or "menu" - all three use the same key map
         print(f"Key received ({source}): {key_code}")
         if self.confirm_win is not None:
             #a Delete/Exit/Periodic box takes the next key: KEY_5 / KEY_6 / KEY_3 says yes,
@@ -1385,8 +1369,6 @@ class server_win:
         if self.closing:
             return
         self.closing = True
-        if self.global_keys is not None:
-            self.global_keys.stop()             #give F1-F6 back to the other apps
         self.periodic = False
         self._cancel_periodic_timer()
         #stop VLC before Tk destroys the window it draws into
@@ -1479,7 +1461,7 @@ def parse_args(argv=None):
                              "KEY_4 random video from the Video Path (Options), KEY_6 exit (5, 3, 6 ask first); "
                              "with full screen closed the arrows and ENTER are pressed in the app that has the focus "
                              "(Linux: needs xdotool); "
-                             "keyboard: arrows, Enter, F1-F6 = KEY_1-6; F1-F6 work in any app, on Linux with python3-xlib)")
+                             "keyboard: arrows, Enter, F1-F6 = KEY_1-6)")
     return parser.parse_args(argv)
 
 
