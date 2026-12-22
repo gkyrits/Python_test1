@@ -1,4 +1,6 @@
-# Installing xdotool on the Raspberry Pi
+# Raspberry Pi setup: xdotool and the infrared remote
+
+The first part is about xdotool. The infrared remote (gpio-ir) has its own section, "Infrared remote".
 
 ## Why
 
@@ -91,6 +93,64 @@ xdotool, the server and raspi_play must use the same display:
 | SSH | None: set it with `export DISPLAY=:0` before starting the server |
 
 A server started from SSH without `DISPLAY` can't open its window. A server and raspi_play on different displays can't reach each other.
+
+## Infrared remote
+
+With an infrared receiver on the `gpio-ir` driver, the server reads the remote itself from `/dev/lirc0` (`ir_keys.py`), in the window and in background mode. Each button acts like the TCP key of the same name: with full screen closed in background mode, the arrows and OK are passed on to raspi_play (this needs xdotool), and 1-6 are Key 1-6. A button held down counts once. No Python package is needed.
+
+### 1. Driver and tool
+
+`/boot/config.txt` (Bookworm and newer: `/boot/firmware/config.txt`) needs this line, with the GPIO your receiver is on (18 is the driver's default):
+
+```
+dtoverlay=gpio-ir,gpio_pin=18
+```
+
+```bash
+sudo apt install ir-keytable
+```
+
+### 2. Switch on the remote's protocol
+
+At start the driver has only rc-6 on, but this remote uses **NEC**. Until the next reboot:
+
+```bash
+sudo ir-keytable -c -p nec
+```
+
+`-c` also clears any button-to-keyboard mapping. Without that, a mapped button would arrive twice: from the server and as a keyboard key.
+
+To do it at every start, make a udev rule and reboot:
+
+```bash
+echo 'ACTION=="add", SUBSYSTEM=="rc", KERNEL=="rc*", RUN+="/usr/bin/ir-keytable -s %k -c -p nec"' | sudo tee /etc/udev/rules.d/99-ir-nec.rules
+```
+
+After the reboot, `ir-keytable` should show `Enabled kernel protocols: lirc nec`. If you made your own mapping earlier (in `/etc/rc_maps.cfg` or a start script), remove it.
+
+### 3. Permission
+
+`/dev/lirc0` belongs to the group `video`. If `groups` doesn't list it, add yourself, then log out and in:
+
+```bash
+sudo usermod -aG video $USER
+```
+
+### 4. Buttons
+
+`ir_keys.json` says which code is which key: `up`, `down`, `left`, `right`, `enter`, `1` ... `6`. For another remote, press its buttons while the server runs. It prints `IR: unknown button 0x07` for a code that isn't in the file; add it and restart the server. If nothing is printed, find the protocol with `sudo ir-keytable -c -p all -t`.
+
+### What the server prints at start
+
+| Message | Meaning |
+|---|---|
+| `IR remote on: /dev/lirc0, 11 buttons` | Working |
+| `IR remote off: no /dev/lirc0` | No receiver or driver: check `config.txt`. Normal on a Pi without one |
+| `IR remote off: /dev/lirc0: [Errno 13] Permission denied` | See "3. Permission" |
+| `IR remote off: can't read ir_keys.json` | The file is missing or has a mistake |
+| `IR remote on`, but no button does anything | The protocol is not on: see step 2 |
+
+Tested with a simulated receiver only; the button codes come from a real remote on a Raspberry Pi 3.
 
 ## Troubleshooting
 

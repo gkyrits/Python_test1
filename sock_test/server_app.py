@@ -17,6 +17,7 @@ import socketwork
 import win_ipaddr as ipaddr
 import file_transfer as ft
 import key_send
+import ir_keys
 #video playback needs the VLC program installed (64-bit on Windows, to match 64-bit
 #Python) plus python-vlc: "pip install python-vlc", on Raspberry Pi OS "sudo apt install vlc python3-vlc"
 try:
@@ -44,10 +45,16 @@ class server_win:
                      "Return": socketwork.CMD_KEY_ENTER, "KP_Enter": socketwork.CMD_KEY_ENTER,
                      "F1": socketwork.CMD_KEY_1, "F2": socketwork.CMD_KEY_2, "F3": socketwork.CMD_KEY_3,
                      "F4": socketwork.CMD_KEY_4, "F5": socketwork.CMD_KEY_5, "F6": socketwork.CMD_KEY_6}
-    #background mode, full screen closed: these TCP keys are pressed in the app that has the focus
+    #background mode, full screen closed: these TCP / IR keys are pressed in the app that has the focus
     FORWARD_KEYS = {socketwork.CMD_KEY_UP: "up", socketwork.CMD_KEY_DOWN: "down",
                     socketwork.CMD_KEY_LEFT: "left", socketwork.CMD_KEY_RIGHT: "right",
                     socketwork.CMD_KEY_ENTER: "enter"}
+    #infrared remote buttons (names in ir_keys.json) -> the TCP key they act like
+    IR_KEYS = {"up": socketwork.CMD_KEY_UP, "down": socketwork.CMD_KEY_DOWN,
+               "left": socketwork.CMD_KEY_LEFT, "right": socketwork.CMD_KEY_RIGHT,
+               "enter": socketwork.CMD_KEY_ENTER,
+               "1": socketwork.CMD_KEY_1, "2": socketwork.CMD_KEY_2, "3": socketwork.CMD_KEY_3,
+               "4": socketwork.CMD_KEY_4, "5": socketwork.CMD_KEY_5, "6": socketwork.CMD_KEY_6}
     STATUS_DISABLED = "Disabled"
     STATUS_CONNECTED = "Connected"
     STATUS_DISCONNECTED = "Disconnected"
@@ -190,6 +197,9 @@ class server_win:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         #load options from file
         self.load_options()
+        #infrared remote (Raspberry Pi): its buttons act like the TCP keys
+        self.ir = ir_keys.IRKeys(lambda name: self.root.after(0, self.on_ir_key, name))
+        self.ir.start()
         self.sockw = socketwork.ServerSock()
         #socket callback runs on a worker thread - marshal to the Tk main thread
         self.sockw.on_key_received = lambda key_code: self.root.after(0, self.on_key_received, key_code)
@@ -313,8 +323,13 @@ class server_win:
         return "break"
 
 
+    def on_ir_key(self, name):
+        if not self.closing:
+            self.on_key_received(self.IR_KEYS[name], "ir")
+
+
     def on_key_received(self, key_code, source="tcp"):
-        #source: "tcp", "keyboard" or "menu" - all three use the same key map
+        #source: "tcp", "ir" (infrared remote), "keyboard" or "menu" - all use the same key map
         print(f"Key received ({source}): {key_code}")
         if self.confirm_win is not None:
             #a Delete/Exit/Periodic box takes the next key: KEY_5 / KEY_6 / KEY_3 says yes,
@@ -340,14 +355,14 @@ class server_win:
         elif key_code in (socketwork.CMD_KEY_1, socketwork.CMD_KEY_2) and self.periodic:
             #full screen / slide show while the periodic slide show is on: ask to end it first
             self.ask_periodic(key_code)
-        elif (self.background and self.fs_win is None and source == "tcp"
+        elif (self.background and self.fs_win is None and source in ("tcp", "ir")
               and key_code in self.FORWARD_KEYS):
             #nothing of ours on screen: the key is for the other app (e.g. raspi_play)
             if key_send.send_key(self.FORWARD_KEYS[key_code]):
                 print(f"Key sent to the focused app: {self.FORWARD_KEYS[key_code]}")
         else:
             self.fullscreen_key(key_code)
-        if (source == "tcp" and key_code in self.FORWARD_KEYS
+        if (source in ("tcp", "ir") and key_code in self.FORWARD_KEYS
                 and self.fs_win is None and self.periodic_timer is not None):
             #someone is using the other app: the next periodic show waits its full time again
             self._schedule_periodic()
@@ -1369,6 +1384,7 @@ class server_win:
         if self.closing:
             return
         self.closing = True
+        self.ir.stop()
         self.periodic = False
         self._cancel_periodic_timer()
         #stop VLC before Tk destroys the window it draws into
