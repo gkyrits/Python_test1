@@ -7,7 +7,8 @@ LCD_SIZE = opt.LCD_SIZE
 FULL_SCREEN = opt.FULL_SCREEN
 
 CURRENT_PLOT = 1
-IDLE_TIME = 30  # sec without a touch or key, then the graph closes (like Back)
+IDLE_TIME = 30  # sec without a touch or key after the graph is drawn, then it closes (like Back)
+REDRAW_WAIT = 5  # sec after the last change of the selections, then the graph is drawn again
 backhours = 48
 win_col = "light yellow"
 canvas_col = "snow2"
@@ -54,9 +55,12 @@ sel_col = 'orange'     #control selected with the keyboard
 key_ctrls = []         #controls in keyboard order, the canvas first
 key_idx = None         #selected one, None: no key pressed yet
 key_saved_bg = None
-key_apply = None       #timer that applies the changes of the buttons
 cursor_x = None        #x of the red time line
 idle_timer = None
+draw_timer = None      #the next drawing, see request_draw()
+drawing = False
+draw_again = False     #stop this drawing and start again
+drawn_size = None
 form_win = None
 backhours_lbl = None
 
@@ -187,29 +191,101 @@ def get_initdata():
 
 def plotCbx_change():
     global replot_needed
-    replot_needed = True    
+    replot_needed = True
+    selection_changed()
+
+#more changes can follow, draw when there is none for REDRAW_WAIT
+def selection_changed():
+    request_draw(REDRAW_WAIT)
+    idle_restart()
 
 
-#a touch or a key: the graph closes IDLE_TIME after the last one
+def form_open():
+    try:
+        return form_win is not None and bool(form_win.winfo_exists())
+    except tk.TclError:  #the application was closed
+        return False
+
+
+#a touch, a key or the end of a drawing: the graph closes IDLE_TIME after the last one
 def idle_restart():
+    global idle_timer
+    idle_stop()
+    if not drawing and form_open():
+        idle_timer = form_win.after(int(IDLE_TIME*1000), idle_exit)
+
+def idle_stop():
     global idle_timer
     if idle_timer is not None:
         form_win.after_cancel(idle_timer)
-    idle_timer = form_win.after(int(IDLE_TIME*1000), idle_exit)
+        idle_timer = None
 
 def idle_exit():
     global idle_timer
     idle_timer = None
-    if form_win.winfo_exists():
+    if form_open():
         btn_exit(form_win)
 
 
+#draw after sec, instead of an earlier request
+def request_draw(sec):
+    global draw_timer
+    draw_stop()
+    draw_timer = form_win.after(int(sec*1000), start_draw)
+
+def draw_stop():
+    global draw_timer
+    if draw_timer is not None:
+        form_win.after_cancel(draw_timer)
+        draw_timer = None
+
+#every drawing starts here, from the timer: read the data if the hours changed and draw
+def start_draw():
+    global draw_timer,drawing,draw_again,replot_needed,backhours_changed
+    draw_timer = None
+    if not form_open():
+        return
+    if drawing:  #called from an update() of the running drawing
+        draw_again = True
+        return
+    if not canvas.winfo_viewable():  #wait for the window, to show the graph while drawing
+        request_draw(0.05)
+        return
+    drawing = True
+    draw_again = False
+    idle_stop()
+    try:
+        read_data = backhours_changed
+        replot_needed = backhours_changed = False  #a change while drawing sets them again
+        if read_data:
+            waitWin = opt.wait_msg('Please wait...')
+            try:
+                get_initdata()
+            finally:
+                waitWin.destroy()
+        if form_open():
+            draw_plots(canvas)
+    finally:
+        drawing = False
+        if form_open():
+            if draw_again:
+                request_draw(0)
+            else:
+                idle_restart()
+
+#show what is drawn, False: stop drawing (window closed or a new drawing is needed)
+def draw_update(canvas):
+    try:
+        canvas.update()
+        return bool(canvas.winfo_exists()) and not draw_again
+    except tk.TclError:
+        return False
+
+
 def btn_exit(win):
-    global idle_timer
-    if idle_timer is not None:
-        win.after_cancel(idle_timer)
-        idle_timer = None
     global web_temp_val,web_humid_val,sens_press_val,sens_temp_val,sens_humid_val
+    idle_stop()
+    draw_stop()
     web_temp_val = web_temp_var.get()
     web_humid_val = web_humid_var.get()
     sens_press_val = sens_press_var.get()
@@ -239,7 +315,7 @@ def draw_plot_time_info(canvas):
         return
     starttime=tm.strftime('%d/ %H:%M',tm.localtime(backepoch+time_data[0]*60))
     endtime=tm.strftime('%d/ %H:%M',tm.localtime(backepoch+time_data[-1]*60))
-    dateplot=tm.strftime('%B %Y',tm.localtime(backepoch+time_data[1]*60))      
+    dateplot=tm.strftime('%B %Y',tm.localtime(backepoch+time_data[min(1,len(time_data)-1)]*60))      
     canvas.create_text(xpos,height-ypos,text=starttime, font=win_font, anchor=tk.W)
     canvas.create_text(width-xpos,height-ypos,text=endtime, font=win_font, anchor=tk.E)
     xpos=(width-len(dateplot))/2-15
@@ -253,7 +329,8 @@ def draw_plot_time_info(canvas):
             grid_draw=False        
         if (rec_time.tm_hour==0) and (rec_time.tm_min<=10) and not grid_draw:
             canvas.create_line(x1,0,x1,height-13,fill='black',dash=(2,2))
-            canvas.update() 
+            if not draw_update(canvas):
+                return
             grid_draw=True
         if backhours <= 48:
             if (rec_time.tm_hour==12) and (rec_time.tm_min<=10) and not grid_draw:
@@ -261,29 +338,30 @@ def draw_plot_time_info(canvas):
                 grid_draw=True  
             
 
-def draw_limits():
+#sel: selections at the start of the drawing
+def draw_limits(sel):
     global leftfrm,infofrm
     if infofrm:
         infofrm.destroy()
     infofrm = tk.Frame(leftfrm, bg=win_col)
     rowidx=0
-    if web_temp_var.get() :
+    if sel['web_temp'] :
         tk.Label(infofrm, text='W Temp:', fg='white', bg=web_temp_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
         tk.Label(infofrm, text='˄ %.1f' % web_temp_rng[1], bg=win_col, fg=web_temp_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1        
         tk.Label(infofrm, text='˅ %.1f' % web_temp_rng[0], bg=win_col, fg=web_temp_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
-    if sens_temp_var.get() :
+    if sel['sens_temp'] :
         tk.Label(infofrm, text='S Temp:', fg='white', bg=sens_temp_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
         tk.Label(infofrm, text='˄ %.1f' % sens_temp_rng[1], bg=win_col, fg=sens_temp_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1           
         tk.Label(infofrm, text='˅ %.1f' % sens_temp_rng[0], bg=win_col, fg=sens_temp_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
-    if web_humid_var.get() :
+    if sel['web_humid'] :
         tk.Label(infofrm, text='W Humid:', fg='white', bg=web_humid_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
         tk.Label(infofrm, text='˄ %.1f' % web_humid_rng[1], bg=win_col, fg=web_humid_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1        
         tk.Label(infofrm, text='˅ %.1f' % web_humid_rng[0], bg=win_col, fg=web_humid_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
-    if sens_humid_var.get() :
+    if sel['sens_humid'] :
         tk.Label(infofrm, text='S Humid:', fg='white', bg=sens_humid_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
         tk.Label(infofrm, text='˄ %.1f' % sens_humid_rng[1], bg=win_col, fg=sens_humid_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1        
         tk.Label(infofrm, text='˅ %.1f' % sens_humid_rng[0], bg=win_col, fg=sens_humid_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
-    if sens_press_var.get() :
+    if sel['sens_press'] :
         tk.Label(infofrm, text='S Press:', fg='white', bg=sens_press_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1
         tk.Label(infofrm, text='˄ %.1f' % sens_press_rng[1], bg=win_col, fg=sens_press_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1         
         tk.Label(infofrm, text='˅ %.1f' % sens_press_rng[0], bg=win_col, fg=sens_press_col, font=win_fontB).grid(row=rowidx, sticky=tk.W); rowidx += 1       
@@ -293,6 +371,11 @@ def draw_limits():
 
 
 def draw_plots(canvas):
+    global drawn_size
+    drawn_size = (canvas.winfo_width(), canvas.winfo_height())
+    #the check buttons can change while drawing
+    sel = {'web_temp': web_temp_var.get(), 'web_humid': web_humid_var.get(), 'sens_press': sens_press_var.get(),
+           'sens_temp': sens_temp_var.get(), 'sens_humid': sens_humid_var.get()}
     #get height and width of canvas    
     width = canvas.winfo_width()
     height = canvas.winfo_height()-canvas_inf_space
@@ -303,17 +386,17 @@ def draw_plots(canvas):
     canvas.create_rectangle(2,2,width-3,height-3,fill=canvas_col)
     #estimate temper limits
     print('---estimate limits---')
-    if web_temp_var.get() and sens_temp_var.get():
+    if sel['web_temp'] and sel['sens_temp']:
         min_temp = min(web_temp_rng[0],sens_temp_rng[0])
         max_temp = max(web_temp_rng[1],sens_temp_rng[1])     
-    elif web_temp_var.get():
+    elif sel['web_temp']:
         min_temp = web_temp_rng[0]
         max_temp = web_temp_rng[1]        
-    elif sens_temp_var.get():
+    elif sel['sens_temp']:
         min_temp = sens_temp_rng[0]
         max_temp = sens_temp_rng[1]
     #min/max temp nearly lower 0.5 decade
-    if web_temp_var.get() or sens_temp_var.get():
+    if sel['web_temp'] or sel['sens_temp']:
         print(min_temp,max_temp)       
         min_temp = min_temp - (min_temp % 5)    
         max_temp = max_temp + (5 - max_temp % 5)
@@ -321,23 +404,23 @@ def draw_plots(canvas):
     #estimate humid limits
     min_df_humd = 30
     max_df_humd = 60
-    if web_humid_var.get() and sens_humid_var.get():
+    if sel['web_humid'] and sel['sens_humid']:
         min_humid = min(min_df_humd,web_humid_rng[0],sens_humid_rng[0])
         max_humid = max(max_df_humd,web_humid_rng[1],sens_humid_rng[1])
-    elif web_humid_var.get():
+    elif sel['web_humid']:
         min_humid = min(min_df_humd,web_humid_rng[0])
         max_humid = max(max_df_humd,web_humid_rng[1])
-    elif sens_humid_var.get():
+    elif sel['sens_humid']:
         min_humid = min(min_df_humd,sens_humid_rng[0])
         max_humid = max(max_df_humd,sens_humid_rng[1])
     #min/max humid nearly lower 1 decade
-    if web_humid_var.get() or sens_humid_var.get():
+    if sel['web_humid'] or sel['sens_humid']:
         print(min_humid,max_humid)
         min_humid = min_humid - (min_humid % 10)
         max_humid = max_humid + (10 - max_humid % 10)
         print(min_humid,max_humid)
     #estimate press limits
-    if sens_press_var.get() :
+    if sel['sens_press'] :
         min_press = sens_press_rng[0]
         max_press = sens_press_rng[1]
         #min/max press nearly lower 1 decade
@@ -353,12 +436,12 @@ def draw_plots(canvas):
         x1 = find_screen_pos(0,max_time,i,pltpadx,width-pltpadx)
         x2 = find_screen_pos(0,max_time,i+1,pltpadx,width-pltpadx)
         #draw web_temp_data
-        if web_temp_var.get() :
+        if sel['web_temp'] :
             y1 = find_screen_pos(min_temp,max_temp,web_temp_data[i],height-pltpadx,pltpadx)
             y2 = find_screen_pos(min_temp,max_temp,web_temp_data[i+1],height-pltpadx,pltpadx)
             canvas.create_line(x1,y1,x2,y2,fill=web_temp_col)    
         #draw web_humid_data
-        if web_humid_var.get() :
+        if sel['web_humid'] :
             #draw smooth line from 4 points
             if i>1:
                 data1=(web_humid_data[i-2]+web_humid_data[i-1]+web_humid_data[i]+web_humid_data[i+1])/4.0
@@ -373,17 +456,17 @@ def draw_plots(canvas):
             y2 = find_screen_pos(min_humid,max_humid,data2,height-pltpadx,pltpadx)
             canvas.create_line(x1,y1,x2,y2,fill=web_humid_col)
         #draw sens_press_data
-        if sens_press_var.get() :
+        if sel['sens_press'] :
             y1 = find_screen_pos(min_press,max_press,sens_press_data[i],height-pltpadx,pltpadx)
             y2 = find_screen_pos(min_press,max_press,sens_press_data[i+1],height-pltpadx,pltpadx)
             canvas.create_line(x1,y1,x2,y2,fill=sens_press_col)  
         #draw sens_temp_data
-        if sens_temp_var.get() :
+        if sel['sens_temp'] :
             y1 = find_screen_pos(min_temp,max_temp,sens_temp_data[i],height-pltpadx,pltpadx)
             y2 = find_screen_pos(min_temp,max_temp,sens_temp_data[i+1],height-pltpadx,pltpadx)
             canvas.create_line(x1,y1,x2,y2,fill=sens_temp_col)
         #draw sens_humid_data
-        if sens_humid_var.get() :
+        if sel['sens_humid'] :
             #draw smooth line from 4 points
             if i>1:
                 data1=(sens_humid_data[i-2]+sens_humid_data[i-1]+sens_humid_data[i]+sens_humid_data[i+1])/4.0
@@ -400,16 +483,20 @@ def draw_plots(canvas):
         #update canvas every some points        
         if (update_rec > 0) and (i % update_rec == 0) and (i > 0):
             #print('plot %d rec' % i)
-            canvas.update()    
+            if not draw_update(canvas):
+                return
     print('plot end')
-    canvas.update()
+    if not draw_update(canvas):
+        return
     draw_plot_time_info(canvas)
-    draw_limits()
+    if draw_update(canvas):
+        draw_limits(sel)
 
 
 def canvas_resize(event):
-    # Redraw the plots when the canvas is resized    
-    draw_plots(event.widget)   
+    # Draw the plots when the canvas gets its size or is resized
+    if (event.width, event.height) != drawn_size:
+        request_draw(0.05)
 
 
 def delete_info(event):
@@ -484,22 +571,14 @@ def canvas_click(event):
     show_at(event.x)
 
 
-#click on the canvas at x: apply the changes of the buttons, or show the values at this time
+#click on the canvas at x: draw the changed selections now, or show the values at this time
 def show_at(x):
-    global replot_needed,backhours_changed,backepoch,cursor_x
+    global cursor_x
     cursor_x = x
-    if backhours_changed:
-        waitWin = opt.wait_msg('Please wait...')
-        try:
-            get_initdata()
-        finally:
-            waitWin.destroy()
-        draw_plots(canvas)
-        backhours_changed = replot_needed = False
+    if backhours_changed or replot_needed:
+        request_draw(0)
         return
-    if replot_needed:
-        draw_plots(canvas)
-        replot_needed = False
+    if drawing:
         return
     if len(time_data)==0 :
         return
@@ -525,16 +604,13 @@ def show_at(x):
 # up/down: previous/next control, left/right: the same, or move the time line on the canvas
 # enter: click the control; on the canvas show/hide the values
 def key_press(key):
-    global key_apply
     idle_restart()
-    if key_apply is not None:
-        canvas.after_cancel(key_apply)
-        key_apply = None
     pending = replot_needed or backhours_changed
     if key_idx is None:
         key_select(0)
     elif key_idx == 0 and pending and key in ('left','right','enter'):
-        key_apply_changes()
+        request_draw(0)  #do not wait
+        return
     elif key_idx == 0 and key in ('left','right'):
         step = 4 if key == 'right' else -4
         x = canvas.winfo_width()//2 if cursor_x is None else cursor_x+step
@@ -548,16 +624,8 @@ def key_press(key):
             show_at(canvas.winfo_width()//2 if cursor_x is None else cursor_x)
     else:
         key_select((key_idx + (1 if key in ('down','right') else -1)) % len(key_ctrls))
-    #the changes are drawn without going back to the canvas, 1 s after the last key
-    if canvas.winfo_exists() and (replot_needed or backhours_changed):
-        key_apply = canvas.after(1000, key_apply_changes)
-
-
-def key_apply_changes():
-    global key_apply
-    key_apply = None
-    if replot_needed or backhours_changed:
-        show_at(cursor_x)
+    if pending and form_open():  #on the way to the next button, wait again
+        request_draw(REDRAW_WAIT)
 
 
 def key_select(idx):
@@ -593,6 +661,7 @@ def backhours_change(inc):
             backhours = 3              
     backhours_changed = True     
     backhours_lbl.config(text=get_backhours_str())
+    selection_changed()
 
 
 def get_backhours_str():
@@ -603,10 +672,10 @@ def get_backhours_str():
 
 
 def draw_form(win,waitWin=None):
-    global canvas,leftfrm,backhours_lbl,valuefrm,key_ctrls,key_idx,key_apply,cursor_x
-    global replot_needed,backhours_changed,form_win
+    global canvas,leftfrm,backhours_lbl,valuefrm,key_ctrls,key_idx,cursor_x
+    global replot_needed,backhours_changed,form_win,drawn_size,infofrm
     form_win = win
-    valuefrm = key_idx = key_apply = cursor_x = None
+    infofrm = valuefrm = key_idx = cursor_x = drawn_size = None
     replot_needed = backhours_changed = False  #not applied when the window was closed, all is read now
     global web_temp_var,web_humid_var,sens_press_var,sens_temp_var,sens_humid_var
     web_temp_var = tk.BooleanVar(value=web_temp_val)
@@ -681,7 +750,8 @@ def draw_form(win,waitWin=None):
                  for w in frm.winfo_children() if isinstance(w, tk.Checkbutton)] + [back_btn]
     #every widget has its window in its bind tags, so this sees every touch in the window
     win.bind('<Button-1>', lambda e: idle_restart(), add='+')
-    idle_restart()
+    win.protocol("WM_DELETE_WINDOW", lambda: btn_exit(win))
+    #the first <Configure> of the canvas starts the drawing, the idle time starts after it
 
 #################################################################
 
