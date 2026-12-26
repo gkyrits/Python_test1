@@ -17,11 +17,12 @@ Two small Tkinter apps (350x500 windows) that talk over one TCP connection:
     - Pictures are drawn with Pillow. Videos are played with python-vlc inside the tab (VLC must be installed).
     - Files the client uploads are saved into this folder and shown when complete.
   - **Actions menu:** Full Screen (like Key 1, F1), Slide Show (like Key 2, F2), Periodic Slide Show (like Key 3, F3), Video Show (like Key 4, F4), Options, Exit.
-  - **Options** (a resizable dialog, 280x240 at first, saved in `server.opt`): **Video Path** for Key 4 (empty: Key 4 does nothing), the slide show picture time (s, default 10) and the periodic wait (min, default 5). Bad values show an error and the dialog stays open. A new periodic time restarts a waiting periodic show's wait.
+  - **Options** (a resizable dialog, 280x240 at first, saved in `server.opt`): **Video Path** for Key 4 (empty: Key 4 does nothing), the slide show picture time (s, default 10), the periodic wait (min, default 5), and **Show time after** (on/off and s, default on, 5 s). Bad values show an error and the dialog stays open. A new periodic time restarts a waiting periodic show's wait.
   - **Infrared remote (Linux, `gpio-ir`):** `ir_keys.py` reads button codes from `/dev/lirc0` in a thread; `ir_keys.json` maps them to Up/Down/Left/Right/Enter and Key 1-6. They act exactly like the TCP keys, including being passed on to the focused app and restarting the periodic wait. Without a receiver it stays off. Setup in `install.md`. Tested with a simulated device and on a Raspberry Pi 3 (Bullseye) with a NEC remote: it works.
   - **Buzzer (Raspberry Pi, gpiozero):** `buzzer.py` gives a 50 ms pulse for each TCP or infrared key (not for keyboard or menu keys, uploads, unknown or held-down buttons). `GPIO_P5` (31) is for boards with the P5 header (Model A/B rev 2) and `GPIO_40PIN` (`None`: no buzzer) for boards with the 40-pin header. Without gpiozero or a GPIO it stays off. Tested with a simulated gpiozero and on a Raspberry Pi Model B rev 2 (GPIO 31): it works.
   - **Keyboard:** the arrows, Enter and F1-F6 act like the TCP keys Up/Down/Left/Right/Enter and Key 1-6, in the main and full screen windows. In the Port, Packet and Path fields the arrows and Enter keep their usual job.
   - **Full screen:** a double-click on the picture or video opens a borderless black full screen window. Pictures keep their shape, and a video continues from the same position, even when paused. It stays over other apps' windows: on Linux/X11 it is frameless (override-redirect), like raspi_play's window, and on Windows topmost; it is raised again every second (`FS_RAISE_MS`). A double-click or Escape closes it. TCP keys, keyboard keys and the menu all use the key map below (Key 6 / F6 exits the app after asking, in full screen only). Key 5 opens a small (90x56) "Delete?" box in the screen centre; Key 5 again deletes, any other key cancels. On Linux the frameless window takes the keyboard focus back when another app has it.
+  - **Time on pictures:** in full screen and in a slide show, the time (HH:MM, Arial 40 bold, white with a 2 px black border) appears at a random place some seconds after a picture is shown, and is updated each minute in the same place. Not on videos or in the tab. With a slide time no longer than this wait, it doesn't appear in a slide show. Tested on Windows only.
   - **Command line:** `-start` starts the server at once. `-port <port>` sets the port; it isn't saved. `-back` (only with `-start`) runs without the window, and TCP keys drive the full screen view and a slide show (see Protocol). Ctrl+C and SIGTERM close the app cleanly.
 - **Client (`client_app.py`):** server IP and port, **Connect**.
   - **Keys tab:** buttons that send one key code per click (Up/Down/Left/Right/Center, Key 1-5).
@@ -97,7 +98,7 @@ The earlier `test_server_connection.py` is no longer in the folder. Testing for 
 
 1. **Files left open.**
    - Client: a transfer abandoned midway (a new **Send** or a disconnect) leaves its file open until the old `FileTransfer` is garbage-collected. (The file is closed after `FILE_END`.)
-   - Server: on disconnect (`server_app.py:415`) `file_transf` is dropped with the half-written file still open. A second `FILE_INFO` during a transfer opens a new file without closing the first. Close the file in both cases, and maybe delete the partial file.
+   - Server: on disconnect (`server_app.py:424`) `file_transf` is dropped with the half-written file still open. A second `FILE_INFO` during a transfer opens a new file without closing the first. Close the file in both cases, and maybe delete the partial file.
 
 2. **Transfer errors are not handled.**
    - `FileTransfer` calls `sendall` directly on the socket from Tk callbacks. If the connection drops, the exception escapes into Tk: there is a traceback on the console and no message box. `ClientSock` also doesn't notice the broken connection the way it does in `send()`.
@@ -106,13 +107,13 @@ The earlier `test_server_connection.py` is no longer in the folder. Testing for 
    - An empty (0-byte) file is never saved. The server opens the output file only when the first data block arrives, and a 0-byte upload goes straight to `FILE_END`.
    - `_send_file_data` (`file_transfer.py:105`) leaves `data`/`datasize` unset if the file isn't open. It also uses `self.file_info.get` without a None check, so an unexpected `DATA_REQ` raises `NameError`/`AttributeError`.
 
-3. **The IP thread updates Tk widgets from a worker thread** (`server_app.py:1454-1455`).
+3. **The IP thread updates Tk widgets from a worker thread** (`server_app.py:1528-1529`).
    - Tkinter isn't thread-safe. On some builds this raises `RuntimeError: main thread is not in main loop`, especially while the window closes.
-   - On exit, `ip_thrd.join()` (`server_app.py:1512`) waits for the 10 s `sleep`. So exiting (window close, Ctrl+C, or Key 6 in background mode) takes up to 10 s; Key 6 measured 6 s.
+   - On exit, `ip_thrd.join()` (`server_app.py:1586`) waits for the 10 s `sleep`. So exiting (window close, Ctrl+C, or Key 6 in background mode) takes up to 10 s; Key 6 measured 6 s.
    - Fix: keep `get_ipaddress()` in the thread (it can take seconds on Linux), but pass the result with `root.after(0, …)`. Wait on a `threading.Event` with `wait(tmout)` instead of `sleep`, so exit is immediate.
    - Also: the locals `ETH_IP`/`WIFI_IP` hide the class constants of the same name. In background mode the thread still prints the whole dict every 10 s.
 
-4. **The server keeps a stale path.** `FileTransfer` is created on connect with the Fotos path at that moment (`server_app.py:409`). If the path is changed while a client is connected, uploads still go to the old folder, and `on_file_received` (which lists the new folder) shows nothing. Read the path when `FILE_INFO` arrives.
+4. **The server keeps a stale path.** `FileTransfer` is created on connect with the Fotos path at that moment (`server_app.py:418`). If the path is changed while a client is connected, uploads still go to the old folder, and `on_file_received` (which lists the new folder) shows nothing. Read the path when `FILE_INFO` arrives.
 
 5. **Race in `ClientSock.send()`** (`socketwork.py:240`): `self.sock` is checked, then used. The receive thread can set it to None in between, giving "'NoneType' object has no attribute 'sendall'". Take a local copy. *(open since c1d7019)*
 
@@ -133,23 +134,23 @@ The earlier `test_server_connection.py` is no longer in the folder. Testing for 
     - A removed file makes `show_image` raise `FileNotFoundError` in `get_file_info` (a traceback, and the old picture stays). Right/Left then keep hitting it. The slide show skips such a file.
     - Fix: call `update_path_info()` when Key 1/Up opens full screen (keeping the current name), and skip a file that is gone.
 
-12. **New - Key 4 can leave full screen open for good.** Key 4 turns off the idle timer and relies on the video's end to close full screen (`server_app.py:780`). Three cases never reach that end:
+12. **New - Key 4 can leave full screen open for good.** Key 4 turns off the idle timer and relies on the video's end to close full screen (`server_app.py:852`). Three cases never reach that end:
     - Key 2 (or Key 3, Key 3) during the video when the Fotos folder is empty or not set: `start_slideshow` stops the video and finds no files.
     - VLC or python-vlc is missing: the "Video playback needs VLC" message stays.
     - An upload during the video while the Fotos path was changed (bug 4) should do the same; found by reading, not run.
     - In background mode this hides raspi_play until someone sends Down, and the periodic show waits behind it too (`_periodic_due` sees `clip`).
     - Fix: when the clip is stopped without a successor, clear `clip` and close full screen; in `play_random_video`, close after `SLIDE_ERROR_MS` if `play_video` didn't start.
 
-13. **New - keys pressed while a video is still opening don't hold it.** `pause_slideshow` and `_open_confirm` pause only in the `Playing` state (`server_app.py:1157`, `962`). Opening is short on a PC but longer on a busy or slow one, such as a Pi.
+13. **New - keys pressed while a video is still opening don't hold it.** `pause_slideshow` and `_open_confirm` pause only in the `Playing` state (`server_app.py:1229`, `1034`). Opening is short on a PC but longer on a busy or slow one, such as a Pi.
     - Enter then marks the slide as held but the video plays on. At its end the show doesn't move on, and the next Enter doesn't restart it: it hangs until Right or Down.
     - A Delete box then stays open over the next file, although "yes" deletes the earlier one, which is no longer on screen.
     - Fix: hold a video in any state before `Ended`, using a retry like `_pause_when_playing`, and move on when Enter releases a video that has ended.
 
-14. **New - an error box opens behind full screen.** In the window mode, a failed Key 5 delete (a read-only file, or a subfolder, which the list includes) calls `messagebox.showerror` (`server_app.py:1438`) while the topmost window covers the screen and is raised again every second. The box takes the input but can't be seen. That it is hidden follows from the code; it wasn't checked on a screen. Fix: in full screen, draw the message on the canvas.
+14. **New - an error box opens behind full screen.** In the window mode, a failed Key 5 delete (a read-only file, or a subfolder, which the list includes) calls `messagebox.showerror` (`server_app.py:1512`) while the topmost window covers the screen and is raised again every second. The box takes the input but can't be seen. That it is hidden follows from the code; it wasn't checked on a screen. Fix: in full screen, draw the message on the canvas.
 
-15. **New - the Fotos path is lost when its folder is missing.** If the folder isn't there at start (a USB or network drive not mounted yet), the path stays "No path", and the next save (Options OK or Packet) writes `server.opt` without it (`server_app.py:563`). Fix: keep the loaded path and save it as it is.
+15. **New - the Fotos path is lost when its folder is missing.** If the folder isn't there at start (a USB or network drive not mounted yet), the path stays "No path", and the next save (Options OK or Packet) writes `server.opt` without it (`server_app.py:572`). Fix: keep the loaded path and save it as it is.
 
-16. **New - phone photos can lie on their side.** `load_pil_image` (`server_app.py:455`) ignores the EXIF rotation. Fix: `ImageOps.exif_transpose(img)` after opening.
+16. **New - phone photos can lie on their side.** `load_pil_image` (`server_app.py:464`) ignores the EXIF rotation. Fix: `ImageOps.exif_transpose(img)` after opening.
 
 ## Fixed
 
@@ -176,9 +177,9 @@ Earlier review items now done:
 ## Smaller improvements
 
 - `filedialog.askopenfile` (`client_app.py:165`) leaves an open file handle; use `askopenfilename`. In the client `Image.open` is never closed either (fixed in the server).
-- The folder list includes subfolders and non-image files: the filter is commented out in `update_path_info` (`server_app.py:533`). A subfolder or an unknown file shows "No Supported Image File" in full screen, for a full slide time in a slide show. Filter by picture extensions plus `VIDEO_EXTS`.
+- The folder list includes subfolders and non-image files: the filter is commented out in `update_path_info` (`server_app.py:542`). A subfolder or an unknown file shows "No Supported Image File" in full screen, for a full slide time in a slide show. Filter by picture extensions plus `VIDEO_EXTS`.
 - `from tkinter import Image` is overwritten by `PIL.Image`. `global tkimg` would be clearer as `self.tkimg`.
-- `on_key_received` (`server_app.py:335`) has ten near-identical flash branches; a `{code: label}` dict would replace them. Repeat presses clear the highlight early because the earlier timer still fires. The server accepts Key 6, but there is no Key 6 label on the server or button on the client, so only another client can send Exit.
+- `on_key_received` (`server_app.py:344`) has ten near-identical flash branches; a `{code: label}` dict would replace them. Repeat presses clear the highlight early because the earlier timer still fires. The server accepts Key 6, but there is no Key 6 label on the server or button on the client, so only another client can send Exit.
 - `on_file_transfer` in both apps prints `data[0]` before checking `not data`.
 - Each block prints three or four console lines and goes through `root.after`. For large files the printing dominates, and in background mode it fills any log. Gate the prints behind a debug flag (or `-v`).
 - Opening full screen draws the picture twice (`canvas_resize` during `win.update()`, then `show_image`), and Key 4 shows the old picture for a moment first. On a Pi that costs time and flickers.

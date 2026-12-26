@@ -69,9 +69,14 @@ class server_win:
     PERIODIC_MS = 5 * 60 * 1000
     #slide show: a video that can't be played shows its error message this long
     SLIDE_ERROR_MS = 3 * 1000
-    #Options: allowed slide time (s) and periodic time (min)
+    #full screen pictures: the time (HH:MM) appears after this long - default, set in Options
+    CLOCK_MS = 5 * 1000
+    CLOCK_FONT = ("Arial", 40, "bold")
+    CLOCK_BORDER = 2               #width (px) of the black line around the digits
+    #Options: allowed slide time (s), periodic time (min) and wait for the time (s)
     SLIDE_RANGE = (1, 3600)
     PERIODIC_RANGE = (1, 1440)
+    CLOCK_RANGE = (1, 3600)
     #full screen: raise the window again this often, over windows other apps open or raise
     FS_RAISE_MS = 1000
 
@@ -87,7 +92,11 @@ class server_win:
         self.slide_ms = self.SLIDE_MS
         self.periodic_ms = self.PERIODIC_MS
         self.video_path = ""           #folder of the videos CMD_KEY_4 plays ("" = none)
+        self.clock_on = True           #show the time over full screen pictures
+        self.clock_ms = self.CLOCK_MS
         self.options_win = None
+        self.clock_timer = None        #draws the time, then updates it every minute
+        self.clock_pos = None          #where it is on this picture (None = not drawn yet)
         #CMD_KEY_4: a random video from video_path plays in full screen, then full screen closes
         self.clip = False
         self.clip_resume = None        #(time ms, paused) of the video shown before, for the tab
@@ -561,11 +570,14 @@ class server_win:
 
 
     def save_options(self):
-        #JSON: {"path": "...", "packet_size": 1024, "video_path": "...", "slide_s": 10, "periodic_min": 5}
+        #JSON: {"path": "...", "packet_size": 1024, "video_path": "...", "slide_s": 10, "periodic_min": 5,
+        #       "clock_on": true, "clock_s": 5}
         options = {"packet_size": int(self.packetStr.get()),
                    "video_path": self.video_path,
                    "slide_s": self.slide_ms // 1000,
-                   "periodic_min": self.periodic_ms // 60000}
+                   "periodic_min": self.periodic_ms // 60000,
+                   "clock_on": self.clock_on,
+                   "clock_s": self.clock_ms // 1000}
         if os.path.isdir(self.pathStr.get()):
             options["path"] = self.pathStr.get()
         opt_file_path = self._opt_file_path()
@@ -610,6 +622,11 @@ class server_win:
         periodic_min = options.get("periodic_min")
         if isinstance(periodic_min, int) and self.PERIODIC_RANGE[0] <= periodic_min <= self.PERIODIC_RANGE[1]:
             self.periodic_ms = periodic_min * 60000
+        if isinstance(options.get("clock_on"), bool):
+            self.clock_on = options["clock_on"]
+        clock_s = options.get("clock_s")
+        if isinstance(clock_s, int) and self.CLOCK_RANGE[0] <= clock_s <= self.CLOCK_RANGE[1]:
+            self.clock_ms = clock_s * 1000
 
 
     def load_next_image(self):
@@ -653,6 +670,50 @@ class server_win:
         #centred: fills the tab canvas, or sits between black bars in full screen
         self.disp_canvas.create_image(self.disp_canvas.winfo_width() // 2, self.disp_canvas.winfo_height() // 2,
                                       anchor=tk.CENTER, image=tkimg)
+        self._start_clock()
+
+
+    #----------------------------------------------------
+    # the time (HH:MM) over a full screen picture
+    #----------------------------------------------------
+    def _start_clock(self):
+        #a new picture is shown: its time comes clock_ms later
+        self._cancel_clock()
+        if self.clock_on and self.fs_win is not None:
+            self.clock_timer = self.root.after(self.clock_ms, self._draw_clock)
+
+
+    def _draw_clock(self):
+        self.clock_timer = None
+        canvas = self.disp_canvas
+        canvas.delete("clock")
+        text = tm.strftime("%H:%M")
+        b = self.CLOCK_BORDER
+        #the white text, and under it black copies moved to every side: the border line
+        item = canvas.create_text(0, 0, anchor=tk.NW, text=text, font=self.CLOCK_FONT, fill="white", tags="clock")
+        if self.clock_pos is None:
+            #a random place, all of it on the screen
+            x1, y1, x2, y2 = canvas.bbox(item)
+            self.clock_pos = (random.randint(b, max(b, canvas.winfo_width() - (x2 - x1) - 2 * b)),
+                              random.randint(b, max(b, canvas.winfo_height() - (y2 - y1) - 2 * b)))
+        x, y = self.clock_pos
+        for dx in range(-b, b + 1):
+            for dy in range(-b, b + 1):
+                if dx or dy:
+                    canvas.create_text(x + dx, y + dy, anchor=tk.NW, text=text, font=self.CLOCK_FONT,
+                                       fill="black", tags="clock")
+        canvas.coords(item, x, y)
+        canvas.tag_raise(item)
+        #a picture can stay longer: the next minute, in the same place
+        self.clock_timer = self.root.after(int((60 - tm.time() % 60) * 1000) + 50, self._draw_clock)
+
+
+    def _cancel_clock(self):
+        if self.clock_timer is not None:
+            self.root.after_cancel(self.clock_timer)
+            self.clock_timer = None
+        self.clock_pos = None
+        self.disp_canvas.delete("clock")
 
 
     def canvas_resize(self, event):
@@ -673,7 +734,7 @@ class server_win:
 
 
     #----------------------------------------------------
-    # Options dialog (Actions > Options): video path, slide and periodic times
+    # Options dialog (Actions > Options): video path, slide and periodic times, time on pictures
     #----------------------------------------------------
     def options_dialog(self):
         if self.options_win is not None:
@@ -688,6 +749,8 @@ class server_win:
         video = tk.StringVar(value=self.video_path)
         slide = tk.StringVar(value=str(self.slide_ms // 1000))
         periodic = tk.StringVar(value=str(self.periodic_ms // 60000))
+        clock_on = tk.BooleanVar(value=self.clock_on)
+        clock = tk.StringVar(value=str(self.clock_ms // 1000))
         frm = tk.Frame(win, padx=10, pady=8)
         frm.pack(fill=tk.BOTH, expand=True)
         tk.Label(frm, text="Video Path:").grid(row=0, column=0, columnspan=2, sticky=tk.W)
@@ -704,6 +767,10 @@ class server_win:
         tk.Label(frm, text="Periodic slide show (min):").grid(row=3, column=0, sticky=tk.W)
         tk.Spinbox(frm, textvariable=periodic, from_=self.PERIODIC_RANGE[0], to=self.PERIODIC_RANGE[1],
                    width=6).grid(row=3, column=1, sticky=tk.E, pady=3)
+        tk.Checkbutton(frm, text="Show time after (s):", variable=clock_on, padx=0,
+                       borderwidth=0).grid(row=4, column=0, sticky=tk.W)
+        tk.Spinbox(frm, textvariable=clock, from_=self.CLOCK_RANGE[0], to=self.CLOCK_RANGE[1],
+                   width=6).grid(row=4, column=1, sticky=tk.E, pady=3)
         frm.columnconfigure(0, weight=1)
         def number(var, low, high, name):
             try:
@@ -725,6 +792,11 @@ class server_win:
             periodic_min = number(periodic, *self.PERIODIC_RANGE, "Periodic slide show")
             if periodic_min is None:
                 return
+            clock_s = number(clock, *self.CLOCK_RANGE, "Show time")
+            if clock_s is None:
+                return
+            self.clock_on = clock_on.get()          #both from the next picture on
+            self.clock_ms = clock_s * 1000
             self.video_path = path
             self.slide_ms = slide_s * 1000          #from the next picture on
             changed = periodic_min * 60000 != self.periodic_ms
@@ -1350,7 +1422,9 @@ class server_win:
 
 
     def stop_video(self, show_canvas=True):
-        #stop() also closes the file, so it can then be deleted on Windows
+        #stop() also closes the file, so it can then be deleted on Windows.
+        #Called whenever what is shown changes, so the time on the picture goes too
+        self._cancel_clock()
         if self.player is not None:
             self.player.stop()
         if self.video_playing:

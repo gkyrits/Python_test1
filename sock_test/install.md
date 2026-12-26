@@ -274,6 +274,20 @@ Use an active buzzer, which sounds by itself when it gets power. A passive one o
 
 At start the server prints `Buzzer on: GPIO 31`, or `Buzzer off: ...` with the reason.
 
+## Font for the time on pictures
+
+The server draws the time over full screen pictures in Arial. Raspberry Pi OS doesn't have Arial itself, but uses Liberation Sans in its place, which looks nearly the same. Check with:
+
+```bash
+fc-match "Arial:bold"
+```
+
+If it doesn't name Liberation Sans (or Arial), install it and restart the server:
+
+```bash
+sudo apt install fonts-liberation
+```
+
 ## Troubleshooting
 
 | What you see | Why, and what to do |
