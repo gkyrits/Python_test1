@@ -77,7 +77,8 @@ def open():
         pi=pigpio.pi()
     except Exception as e:
         print("Error importing pigpio: ", e.__str__())
-        raise e        
+        raise e
+    initgpio()
 
 
 def close():
@@ -97,8 +98,7 @@ def close():
 
 if __name__ == '__main__':
     print("Start Ultrasonic Test")
-    open()
-    initgpio()
+    open()    
     start_measurement()
     tm.sleep(1)  # Wait for the measurement to complete
     close()

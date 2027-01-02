@@ -118,7 +118,9 @@ def open():
         pi=pigpio.pi()
     except Exception as e:
         print("Error importing pigpio: ", e.__str__())
-        raise e        
+        raise e      
+    initgpio()
+
 
 def close():
     if pi == None:
@@ -128,7 +130,6 @@ def close():
 if __name__ == '__main__':
     print("Start Motor Test")
     open()
-    initgpio()    
     low_power_motor(8)
     high_power_motor(8)
     half_step_motor(8)
