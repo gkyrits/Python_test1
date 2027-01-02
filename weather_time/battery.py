@@ -185,7 +185,7 @@ class INA219:
         self.write(_REG_CALIBRATION,self._cal_value)
         value = self.read(_REG_SHUNTVOLTAGE)
         if value > 32767:
-            value -= 65535
+            value -= 65536
         return value * 0.01
 
     def getBusVoltage_V(self):
@@ -200,7 +200,7 @@ class INA219:
             return 0           
         value = self.read(_REG_CURRENT)
         if value > 32767:
-            value -= 65535
+            value -= 65536
         return value * self._current_lsb
 
     def getPower_W(self):
@@ -209,7 +209,7 @@ class INA219:
         self.write(_REG_CALIBRATION,self._cal_value)
         value = self.read(_REG_POWER)
         if value > 32767:
-            value -= 65535
+            value -= 65536
         return value * self._power_lsb
     
     def exist(self):

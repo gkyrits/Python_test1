@@ -38,9 +38,11 @@ def __read_mpl3115():
 	# Convert the data to 20-bits
     tHeight = ((data[1] * 65536) + (data[2] * 256) + (data[3] & 0xF0)) / 16
     temp = ((data[4] * 256) + (data[5] & 0xF0)) / 16
+    if temp > 2047:  # 12 bits signed
+        temp = temp - 4096
     altitude = tHeight / 16.0
     if altitude>32767 :
-	    altitude=altitude-65535
+	    altitude=altitude-65536
     cTemp = temp / 16.0
 	#fTemp = cTemp * 1.8 + 32
 

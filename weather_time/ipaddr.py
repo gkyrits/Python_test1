@@ -16,6 +16,9 @@ WIN_PS_CMD = ("@(Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEa
               " | ConvertTo-Json -Compress")
 win_cache = {'time': 0, 'adapters': []}
 
+WIFI_CACHE_TIME = 30  # sec, the name needs an external command
+wifi_cache = {'time': 0, 'name': ''}
+
 def __win_adapters():
     now = time.monotonic()
     if win_cache['time'] and now - win_cache['time'] < WIN_CACHE_TIME:
@@ -59,6 +62,13 @@ def __run(cmd, encoding=None):
 
 # ssid of the connected Wi-Fi, '' if not connected
 def get_wifi_name():
+    now = time.monotonic()
+    if not wifi_cache['time'] or now - wifi_cache['time'] >= WIFI_CACHE_TIME:
+        wifi_cache['name'] = __read_wifi_name()
+        wifi_cache['time'] = now
+    return wifi_cache['name']
+
+def __read_wifi_name():
     if sys.platform.startswith('win'):
         #'SSID' is not translated in netsh, the console code page is ('oem')
         for line in __run(['netsh', 'wlan', 'show', 'interfaces'], 'oem').splitlines():
@@ -70,7 +80,8 @@ def get_wifi_name():
     if ssid:
         return ssid
     #NetworkManager (Raspberry Pi OS Bookworm): yes:<ssid> for the active one
-    for line in __run(['nmcli', '-t', '-f', 'active,ssid', 'dev', 'wifi']).splitlines():
+    #--rescan no: use the known list, a scan is slow and disturbs the link
+    for line in __run(['nmcli', '-t', '-f', 'active,ssid', 'dev', 'wifi', 'list', '--rescan', 'no']).splitlines():
         if line.startswith('yes:'):
             return line[4:].replace(r'\:', ':')  #nmcli escapes ':' in names
     return ''
